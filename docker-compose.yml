@@ -1,0 +1,29 @@
+services:
+  catalog-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog
+      POSTGRES_DB: catalog
+    ports:
+      - "5433:5432"
+    volumes:
+      - catalog_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog -d catalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  catalog-api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://catalog:catalog@catalog-db:5432/catalog
+    ports:
+      - "8000:8000"
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+
+volumes:
+  catalog_pgdata:
