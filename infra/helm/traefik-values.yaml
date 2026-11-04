@@ -1,0 +1,41 @@
+# Traefik é o único ponto de entrada do cluster: todos os outros Services são ClusterIP.
+deployment:
+  replicas: 1
+  # Mesmo label dos outros pods, para o `make logs s=traefik` funcionar.
+  podLabels:
+    app: traefik
+
+providers:
+  kubernetesCRD:
+    enabled: true
+    # Só lê IngressRoutes/Middlewares do namespace da aplicação.
+    namespaces: [eventhub]
+  kubernetesIngress:
+    enabled: false
+
+# Usamos IngressRoute (CRD), não Gateway API.
+gateway:
+  enabled: false
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    expose:
+      default: false
+
+service:
+  spec:
+    type: NodePort
+
+accessLog:
+  enabled: true
+  format: json
+
+# Dashboard só via port-forward (make dashboard), sem rota pública.
+api:
+  dashboard: true
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }
