@@ -28,10 +28,10 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 | Registration | Inscrições, vagas, lista de espera, orquestração da saga de pagamento (RF05–06, RN01–04) | TS / NestJS + Prisma | implementar |
 | Payment | Cobranças, integração com o provedor, webhook (RF07) | Python / FastAPI | implementar |
 | Fake Provider | Simula o provedor externo (`PROVIDER_MODE=approve\|decline\|timeout\|random`) | Python / FastAPI | implementar |
-| Notification | E-mails a partir de eventos, enviados ao Mailpit (RF08, RN05) | TS | implementar |
-| Checkin | Check-in (RF09) | — | só modelado |
-| Certificates | Certificados após a atividade (RF10, RN06) | — | só modelado |
-| Reports | Projeção CQRS com indicadores (RF11) | — | só modelado (implementar se sobrar tempo) |
+| Notification | E-mails a partir de eventos, enviados ao Mailpit (RF08, RN05) | TS | simular apenas |
+| Checkin | Check-in (RF09) | — | implementar |
+| Certificates | Certificados após a atividade (RF10, RN06) | — | implementar |
+| Reports | Projeção CQRS com indicadores (RF11) | — | implementar (implementar se sobrar tempo) |
 
 ## Comunicação
 
