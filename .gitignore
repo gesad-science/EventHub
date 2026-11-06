@@ -218,3 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# EventHub
+node_modules/
+infra/k8s/secrets/*
+!infra/k8s/secrets/*.example
