@@ -74,3 +74,70 @@ spec:
       services:
         - name: auth-verifier
           port: 80
+    - kind: Rule
+      match: Path(`/health/payment`)
+      middlewares:
+        - name: health-ready
+      services:
+        - name: payment
+          port: 80
+    - kind: Rule
+      match: Path(`/health/fake-provider`)
+      middlewares:
+        - name: health-live
+      services:
+        - name: fake-provider
+          port: 80
+---
+# Payment: pelo gateway só leitura e o webhook. POST /payments é interno (só o Registration chama,
+# direto no Service), então não há rota pública para ele.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: payment
+spec:
+  entryPoints: [web]
+  routes:
+    # Webhook do provedor: sem JWT; o Payment autentica pela assinatura HMAC.
+    - kind: Rule
+      match: Path(`/webhooks/provider`) && Method(`POST`)
+      priority: 100
+      middlewares:
+        - name: strip-identity-headers
+        - name: webhook-ratelimit
+      services:
+        - name: payment
+          port: 80
+    - kind: Rule
+      match: Path(`/payments/docs`) || Path(`/payments/openapi.json`)
+      priority: 100
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: payment
+          port: 80
+    - kind: Rule
+      match: PathPrefix(`/payments`) && Method(`GET`)
+      priority: 10
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth
+      services:
+        - name: payment
+          port: 80
+---
+# Checkout hospedado do provedor simulado (aberto pelo navegador). A API /v1 dele não é exposta.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: fake-provider
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: PathPrefix(`/provider/checkout/`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: fake-provider
+          port: 80

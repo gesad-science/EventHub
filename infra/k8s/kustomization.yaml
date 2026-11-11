@@ -8,6 +8,8 @@ resources:
   - rabbitmq
   - identity/deployment.yaml
   - auth-verifier/deployment.yaml
+  - payment/deployment.yaml
+  - fake-provider/deployment.yaml
   - whoami/deployment.yaml
   - gateway/middlewares.yaml
   - gateway/routes.yaml
@@ -24,3 +26,6 @@ secretGenerator:
     envs: [secrets/identity.env]
   - name: identity-jwt
     files: [private.pem=secrets/jwt-private.pem]
+  # API key e segredo do webhook compartilhados entre o Payment e o provedor simulado.
+  - name: payment-provider
+    envs: [secrets/payment-provider.env]

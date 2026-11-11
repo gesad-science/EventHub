@@ -1,0 +1,76 @@
+# Provedor de pagamento simulado. Faz o papel de um sistema externo: o Payment chama a API dele
+# pelo Service interno, o navegador abre o checkout pelo gateway e o webhook volta pelo Traefik.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-provider
+spec:
+  # Estado em memória (é um sistema de mentira): uma réplica só, e Recreate para nunca haver
+  # dois pods com checkouts diferentes durante um rollout.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fake-provider
+  template:
+    metadata:
+      labels:
+        app: fake-provider
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: fake-provider
+          image: eventhub/fake-provider:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            # card (4242... aprova, 1111... recusa) | approve | decline | timeout | random
+            # Para simular falhas: kubectl -n eventhub set env deployment/fake-provider PROVIDER_MODE=decline
+            - name: PROVIDER_MODE
+              value: card
+            # Atraso artificial na API (ex.: 3000 estoura o timeout do Payment e vira 503).
+            - name: PROVIDER_LATENCY_MS
+              value: "0"
+            - name: PROVIDER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: payment-provider
+                  key: PROVIDER_API_KEY
+            - name: PROVIDER_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: payment-provider
+                  key: PROVIDER_WEBHOOK_SECRET
+            # O webhook entra pelo gateway, como viria de fora do cluster.
+            - name: WEBHOOK_URL
+              value: http://traefik.eventhub.svc.cluster.local/webhooks/provider
+            # Endereço em que o navegador abre o checkout (make port-forward). Com o IP do minikube:
+            # kubectl -n eventhub set env deployment/fake-provider PUBLIC_URL=http://$(minikube -p eventhub ip):30080
+            - name: PUBLIC_URL
+              value: http://localhost:8080
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 160Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-provider
+spec:
+  selector:
+    app: fake-provider
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

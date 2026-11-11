@@ -23,8 +23,8 @@ spec:
               value: postgres
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
-            # Bancos criados pelo init-databases.sh. Catalog, Registration e Payment
-            # ainda não existem, mas o banco já fica pronto para eles.
+            # Bancos criados pelo init-databases.sh. Catalog e Registration ainda não
+            # existem, mas o banco já fica pronto para eles.
             - name: SERVICE_DATABASES
               value: identity catalog registration payment
           envFrom:

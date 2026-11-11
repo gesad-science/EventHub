@@ -25,11 +25,13 @@ helm upgrade --install traefik traefik/traefik \
 
 kubectl apply -k "$root/infra/k8s"
 # Mesma tag :dev a cada build, então força os pods a pegarem a imagem nova.
-kubectl -n eventhub rollout restart deployment/identity deployment/auth-verifier
+kubectl -n eventhub rollout restart deployment/identity deployment/auth-verifier deployment/payment deployment/fake-provider
 kubectl -n eventhub rollout status statefulset/postgres --timeout=180s
 kubectl -n eventhub rollout status statefulset/rabbitmq --timeout=300s
 kubectl -n eventhub rollout status deployment/identity --timeout=180s
 kubectl -n eventhub rollout status deployment/auth-verifier --timeout=120s
+kubectl -n eventhub rollout status deployment/payment --timeout=180s
+kubectl -n eventhub rollout status deployment/fake-provider --timeout=120s
 kubectl -n eventhub rollout status deployment/whoami --timeout=120s
 
 echo
