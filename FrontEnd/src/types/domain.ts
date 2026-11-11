@@ -1,0 +1,101 @@
+export type Role = "participant" | "organizer"
+export type EventStatus = "draft" | "published" | "cancelled"
+export type RegistrationStatus = "confirmed" | "pending_payment" | "waitlisted" | "cancelled" | "expired" | "declined"
+export type PaymentStatus = "approved" | "pending" | "declined" | "expired"
+
+export interface User {
+  id: string
+  name: string
+  email: string
+  role: Role
+  organizationIds?: string[]
+  phone?: string
+  institution?: string
+}
+
+export interface Organization {
+  id: string
+  name: string
+  acronym: string
+}
+
+export interface Event {
+  id: string
+  organizationId: string
+  name: string
+  description: string
+  category: string
+  modality: "Presencial" | "Online" | "Híbrido"
+  location: string
+  startDate: string
+  endDate: string
+  status: EventStatus
+  cover: string
+  featured?: boolean
+}
+
+export interface Activity {
+  id: string
+  eventId: string
+  name: string
+  description: string
+  speaker: string
+  location: string
+  startsAt: string
+  endsAt: string
+  price: number
+  capacity: number
+  available: number
+  waitlistEnabled: boolean
+  rules: string[]
+}
+
+export interface Registration {
+  id: string
+  participantId: string
+  activityId: string
+  status: RegistrationStatus
+  createdAt: string
+  expiresAt?: string
+  checkedIn?: boolean
+}
+
+export interface Payment {
+  id: string
+  registrationId: string
+  amount: number
+  status: PaymentStatus
+  createdAt: string
+}
+
+export interface Notification {
+  id: string
+  userId: string
+  title: string
+  message: string
+  type: "registration" | "payment" | "event" | "certificate"
+  read: boolean
+  createdAt: string
+}
+
+export interface Certificate {
+  id: string
+  participantId: string
+  activityId: string
+  status: "available" | "pending" | "ineligible"
+  reason?: string
+  issuedAt?: string
+}
+
+export interface DashboardMetrics {
+  totalEvents: number
+  publishedEvents: number
+  registrations: number
+  occupancyRate: number
+  approvedPayments: number
+  revenue: number
+  checkins: number
+  attendanceRate: number
+}
+
+export type DemoScenario = "normal" | "notification_failure" | "service_unavailable" | "timeout"

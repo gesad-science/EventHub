@@ -1,0 +1,12 @@
+{
+  "title": "EventHub — Eventos acadêmicos e profissionais",
+  "description": "Explore eventos, gerencie inscrições, simule pagamentos e acompanhe check-ins e certificados.",
+  "language": "pt-BR",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": true,
+    "ignoreReducedMotion": false
+  }
+}
