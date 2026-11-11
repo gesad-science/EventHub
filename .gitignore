@@ -141,6 +141,7 @@ celerybeat.pid
 # RabbitMQ
 mnesia/
 rabbitmq/
+!/infra/k8s/rabbitmq/
 rabbitmq-data/
 
 # ActiveMQ
