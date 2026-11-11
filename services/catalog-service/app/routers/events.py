@@ -8,10 +8,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import organization_id, owned_event
 from app.models import ActivityStatus, Event, EventStatus, Modality
+from app.outbox import record_event
 from app.schemas import EventCancel, EventCreate, EventOut, EventUpdate
 from app.utils import aware, slugify
 
-router = APIRouter(prefix="/api/v1/events", tags=["Eventos (organizador) — RF02"])
+router = APIRouter(prefix="/api/v1/events", tags=["Eventos — gestão"])
 
 
 def _check_period(starts, ends):
@@ -25,6 +26,7 @@ def create_event(body: EventCreate, org: uuid.UUID = Depends(organization_id),
     _check_period(body.starts_at, body.ends_at)
     event = Event(**body.model_dump(), organization_id=org, slug=slugify(body.title))
     db.add(event)
+    record_event(db, event, "created")
     db.commit()
     return event
 
@@ -61,6 +63,7 @@ def update_event(body: EventUpdate, event: Event = Depends(owned_event),
             raise HTTPException(422, f"Atividade '{a.title}' ficaria fora do novo período do evento")
     for k, v in data.items():
         setattr(event, k, v)
+    record_event(db, event, "updated")
     db.commit()
     return event
 
@@ -82,6 +85,10 @@ def publish_event(event: Event = Depends(owned_event), db: Session = Depends(get
         raise HTTPException(422, {"message": "Evento não pode ser publicado", "problems": problems})
     event.status = EventStatus.PUBLISHED
     event.published_at = datetime.now(timezone.utc)
+    record_event(db, event, "published")
+    for activity in event.activities:
+        if activity.status == ActivityStatus.SCHEDULED:
+            record_event(db, activity, "published")
     db.commit()
     return event
 
@@ -99,6 +106,7 @@ def cancel_event(body: EventCancel, event: Event = Depends(owned_event),
         if a.status == ActivityStatus.SCHEDULED:
             a.status = ActivityStatus.CANCELLED
             a.cancelled_at = now
+            record_event(db, a, "cancelled")
+    record_event(db, event, "cancelled")
     db.commit()
-    # TODO: publicar evento de domínio "event.cancelled" (broker) para Inscrições/Pagamentos/Comunicação
     return event

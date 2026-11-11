@@ -9,7 +9,7 @@ from app.database import get_db
 from app.models import Activity, ActivityStatus, ActivityType, Event, EventStatus, Modality
 from app.schemas import ActivityOut, Page, PublicEventOut
 
-router = APIRouter(prefix="/api/v1/public", tags=["Consulta e busca — RF04"])
+router = APIRouter(prefix="/api/v1/public")
 
 
 def _published_event(db: Session, id_or_slug: str) -> Event:
@@ -23,7 +23,7 @@ def _published_event(db: Session, id_or_slug: str) -> Event:
     return event
 
 
-@router.get("/events", response_model=Page[PublicEventOut])
+@router.get("/events", response_model=Page[PublicEventOut], tags=["Eventos — consulta pública"])
 def search_events(
     q: str | None = Query(None, min_length=2, description="Busca em título, resumo, descrição e cidade"),
     city: str | None = None,
@@ -62,12 +62,12 @@ def search_events(
     return Page(items=items, total=total, page=page, size=size)
 
 
-@router.get("/events/{id_or_slug}", response_model=PublicEventOut)
+@router.get("/events/{id_or_slug}", response_model=PublicEventOut, tags=["Eventos — consulta pública"])
 def get_event(id_or_slug: str, db: Session = Depends(get_db)):
     return _published_event(db, id_or_slug)
 
 
-@router.get("/events/{id_or_slug}/activities", response_model=list[ActivityOut])
+@router.get("/events/{id_or_slug}/activities", response_model=list[ActivityOut], tags=["Atividades — consulta pública"])
 def get_schedule(
     id_or_slug: str,
     type: ActivityType | None = None,
@@ -95,7 +95,7 @@ def get_schedule(
     return db.scalars(select(Activity).where(*conds).order_by(Activity.starts_at)).all()
 
 
-@router.get("/activities/{activity_id}", response_model=ActivityOut)
+@router.get("/activities/{activity_id}", response_model=ActivityOut, tags=["Atividades — consulta pública"])
 def get_activity(activity_id: uuid.UUID, db: Session = Depends(get_db)):
     activity = db.scalar(
         select(Activity).join(Event).where(

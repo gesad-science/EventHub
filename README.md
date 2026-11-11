@@ -7,6 +7,7 @@ Plataforma de eventos acadêmicos em microsserviços (Trabalho 2 de Arquitetura)
 - Docker
 - [minikube](https://minikube.sigs.k8s.io/docs/start/), `kubectl` e `helm`
 - Node 22+ e Yarn 1 (só para desenvolver os serviços fora do cluster)
+- Python 3 (para os testes do catálogo)
 - `openssl`
 
 O cluster usa 4 CPUs e 4 GB de RAM (`scripts/up.sh`).
@@ -20,12 +21,16 @@ make smoke   # teste ponta a ponta pelo gateway
 
 O gateway fica em `http://$(minikube -p eventhub ip):30080`. No WSL, para acessar do Windows, use `make port-forward` e abra `http://localhost:8080`.
 
+Para testar o catálogo manualmente, siga o [roteiro pelo Swagger](docs/teste-manual-swagger.md).
+
 Outros comandos:
 
 | Comando | O que faz |
 |---|---|
 | `make build` | rebuilda as imagens e reinicia os deployments |
 | `make deploy` | reaplica os manifests (`kubectl apply -k infra/k8s`) |
+| `make smoke-catalog` | testa o catálogo e a autenticação pelo gateway |
+| `make test-catalog-events` | testa publicação, rollback e recuperação do outbox no cluster |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
 | `make dashboard` | dashboard do Traefik em http://localhost:9000/dashboard/ |
@@ -43,7 +48,7 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / whoami (e, depois, catalog, registration, payment...)
+          identity / catalog-service / whoami (e, depois, registration, payment...)
 
 PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
@@ -54,6 +59,7 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 | Traefik | Helm chart `traefik/traefik` 42.1.2 (Traefik v3.7) | único ponto de entrada; roteia por `IngressRoute`, rate limit no login |
 | identity | TS / Fastify + `pg` + `jose` | cadastro, login, emissão do JWT RS256, JWKS público |
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
+| catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -66,7 +72,7 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 - `GET /.well-known/jwks.json` publica a chave pública.
 - `GET /auth/docs` abre o OpenAPI do identity.
 
-Health checks pelo gateway (sem token): `GET /health/identity` (também testa a conexão com o banco) e `GET /health/auth-verifier`.
+Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog` (ambos testam a conexão com o banco) e `GET /health/auth-verifier`.
 
 Usuários de demonstração (senha `eventhub-demo`, em `infra/k8s/secrets/identity.env`): `organizer@eventhub.local` e `staff@eventhub.local`, ambos na organização `00000000-0000-4000-8000-000000000001`.
 
@@ -87,7 +93,7 @@ O `strip-identity-headers` precisa vir antes: ele apaga headers `X-User-*` manda
 ## Estrutura
 
 ```
-services/<serviço>/   código de cada serviço (projeto Yarn independente, com Dockerfile)
+services/<serviço>/   código e Dockerfile de cada serviço (projetos independentes)
 infra/helm/           values do Traefik
 infra/k8s/            manifests (Kustomize): postgres, rabbitmq, serviços, gateway
 scripts/              up, build das imagens, geração de segredos, smoke test
@@ -95,17 +101,11 @@ docs/                 enunciado e diagrama de arquitetura
 ```
 
 Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Se ele tiver banco, o banco e o usuário já existem (`<nome>`, senha `<NOME>_DB_PASSWORD` no secret `postgres-credentials`).
- — Microserviço de Catálogo
+## Catálogo
 
-Eventos (RF02), Programação (RF03) e Consulta/Busca (RF04). FastAPI + SQLAlchemy 2 + PostgreSQL 16.
+Eventos (RF02), programação (RF03) e consulta/busca (RF04), usando FastAPI, SQLAlchemy e o banco `catalog` no PostgreSQL compartilhado. O serviço é incluído em `make up`. A documentação OpenAPI fica em `/catalog/docs` pelo gateway.
 
-## Executar
-    docker compose up --build
-- API: http://localhost:8000 — Swagger: http://localhost:8000/docs
-- Postgres próprio do serviço: localhost:5433 (user/senha/db: `catalog`)
-
-## Endpoints
-**Organizador** (header `X-Organization-Id`, a ser injetado pelo gateway/identidade)
+**Organizador ou staff** (JWT validado pelo auth-verifier; o Traefik injeta `X-Org-Id` e o serviço verifica a organização do evento):
 - `POST /api/v1/events` · `GET /api/v1/events` · `GET|PATCH /api/v1/events/{id}`
 - `POST /api/v1/events/{id}/publish` · `POST /api/v1/events/{id}/cancel`
 - `POST|GET /api/v1/events/{id}/activities`
@@ -117,14 +117,33 @@ Eventos (RF02), Programação (RF03) e Consulta/Busca (RF04). FastAPI + SQLAlche
 - `GET /api/v1/public/events/{id|slug}/activities?type=&day=&location=&only_available=`
 - `GET /api/v1/public/activities/{id}`
 
-**Interno** (serviço de Inscrições)
-- `POST /internal/activities/{id}/seats/reserve|release` — atualização atômica, sem overbooking
+O teste `make smoke-catalog` cria um participante e um evento de teste, valida acesso público e restrições de autenticação e cancela o evento ao final; os registros permanecem no banco. Use `GATEWAY_URL` para escolher outro gateway e `CATALOG_ORGANIZER_EMAIL` / `CATALOG_ORGANIZER_PASSWORD` para alterar as credenciais de demonstração.
 
-## Regras principais
+### Regras principais
 - Evento: DRAFT → PUBLISHED → CANCELLED. Publicar exige descrição e local/URL conforme modalidade.
 - Cancelar evento cancela suas atividades em cascata.
 - Atividade deve estar dentro do período do evento; `capacity` nulo = ilimitado.
 - `registration_status`: OPEN, NOT_OPEN_YET, CLOSED, SOLD_OUT, NOT_REQUIRED, CANCELLED.
 
-## Próximos passos sugeridos
-Alembic para migrações, autenticação JWT real, eventos de domínio (broker) em publish/cancel, testes com Postgres (testcontainers).
+### Eventos do catálogo
+
+Cada mutação grava os dados e uma mensagem na tabela `outbox_events` na mesma transação PostgreSQL. O relay usa `FOR UPDATE SKIP LOCKED` e confirmação do broker para publicar no exchange topic `eventhub.events`. Se o broker falhar, as mensagens permanecem pendentes e são reenviadas; a entrega é **pelo menos uma vez**, então consumidores devem deduplicar por `eventId`. A ordem é preservada por entidade; não há garantia de ordem entre entidades diferentes. Leituras e operações rejeitadas não publicam mensagens.
+
+| Entidade | Routing keys |
+|---|---|
+| Evento | `catalog.event.created`, `catalog.event.updated`, `catalog.event.published`, `catalog.event.cancelled` |
+| Atividade | `catalog.activity.created`, `catalog.activity.updated`, `catalog.activity.published`, `catalog.activity.cancelled`, `catalog.activity.deleted` |
+
+O envelope JSON tem `{eventId, type, version, occurredAt, traceparent, payload}`: `version` é `1`, `type` coincide com a routing key e `traceparent` é o header W3C recebido ou `null`. O `payload.event` ou `payload.activity` contém o snapshot com os campos da resposta da API, inclusive o identificador; o payload de atividade também tem `organizationId` e `eventStatus`. O snapshot de exclusão é o estado imediatamente anterior à exclusão. Dados preexistentes não geram eventos retroativos.
+
+Atividades geram `created` mesmo em evento rascunho. Quando um evento é publicado, ele gera `event.published` e cada atividade ativa gera `activity.published`; atividades criadas depois geram `created` e `published`. O cancelamento de evento também gera `activity.cancelled` para cada atividade afetada. A API não tem exclusão de eventos: seu encerramento é representado por `event.cancelled`.
+
+O teste `make test-catalog-events` cria recursos de teste, escuta uma fila temporária privada e usa um schema PostgreSQL temporário para verificar rollback e recuperação de falha simulada do broker. As mensagens de teste também chegam às filas normais com bindings correspondentes; os dados criados pela API permanecem no banco.
+
+### Limitações e testes legados
+
+O catálogo ainda não consome a projeção de vagas do Registration. As antigas rotas de reserva de vagas estão desativadas por padrão e nunca são expostas pelo gateway: o controle de capacidade definitivo pertence ao Registration. Não use essas rotas para integrar os serviços.
+
+O schema é criado no primeiro boot com `create_all`; ainda não há migrações. O deployment usa uma réplica e estratégia `Recreate` para evitar inicializações concorrentes do schema; não aumente as réplicas antes de introduzir migrações.
+
+Para executar o catálogo isoladamente com os testes legados, use `cd services/catalog-service && docker compose up --build` e, em outro terminal, `python3 test_catalog_e2e.py`. Esse Compose habilita explicitamente as rotas legadas de vagas e acessa o serviço sem gateway ou autenticação: use-o somente em desenvolvimento local. O Swagger local fica em `http://localhost:8000/catalog/docs`.

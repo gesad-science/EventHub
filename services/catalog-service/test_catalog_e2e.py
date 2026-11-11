@@ -4,6 +4,8 @@ Testes end-to-end (caixa-preta) do microserviço de Catálogo do EventHub.
 
 - Só usa a biblioteca padrão do Python (3.9+): nenhuma dependência para instalar.
 - Assume que o serviço JÁ ESTÁ rodando.
+- Acessa o serviço diretamente, sem autenticação; habilite ENABLE_LEGACY_SEATS_API
+  apenas no ambiente isolado de teste para exercitar as rotas legadas de vagas.
 - Cada execução usa um identificador único (organização, títulos, cidade), então
   pode ser repetida sem colidir com dados anteriores.
   (A API não tem DELETE de evento: os dados de teste ficam no banco.)
@@ -46,7 +48,7 @@ TESTS = []
 def api(method, path, body=None, org=ORG, headers=None):
     h = {"Content-Type": "application/json"}
     if org:
-        h["X-Organization-Id"] = org
+        h["X-Org-Id"] = org
     h.update(headers or {})
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE_URL + path, data=data, method=method, headers=h)
@@ -136,7 +138,7 @@ def health_check():
 @test
 def event_requires_organization_header():
     r = api("POST", "/api/v1/events", event_payload(), org=None)
-    expect_status(r, 422, "sem X-Organization-Id")
+    expect_status(r, 403, "sem X-Org-Id")
 
 
 @test

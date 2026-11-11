@@ -2,20 +2,28 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog test-catalog-events port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
 
 build:         ## rebuilda as imagens e reinicia os deployments
 	./scripts/build-images.sh
-	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier
+	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service
 
 deploy:        ## reaplica os manifests
 	kubectl apply -k infra/k8s
 
 smoke:         ## teste ponta a ponta pelo gateway
 	./scripts/smoke.sh
+	$(MAKE) smoke-catalog
+
+smoke-catalog: ## testes do catálogo, autenticação e isolamento pelo gateway
+	python3 services/catalog-service/test_gateway.py
+
+test-catalog-events: ## verifica eventos do catálogo no RabbitMQ
+	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_events.py
+	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_outbox.py
 
 port-forward:  ## gateway em http://localhost:8080 (útil para acessar do Windows no WSL)
 	kubectl -n $(NS) port-forward svc/traefik 8080:80
@@ -33,7 +41,7 @@ db-bootstrap:  ## recria bancos/usuários que faltarem (ao adicionar um serviço
 	kubectl -n $(NS) exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 
 logs:          ## logs de todas as réplicas de um serviço: make logs s=identity
-	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, traefik, postgres, rabbitmq, whoami)"; exit 1; }
+	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, traefik, postgres, rabbitmq, whoami)"; exit 1; }
 	kubectl -n $(NS) logs -f -l app=$(s) --all-containers --prefix --max-log-requests 10
 
 status:

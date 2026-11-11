@@ -8,6 +8,7 @@ resources:
   - rabbitmq
   - identity/deployment.yaml
   - auth-verifier/deployment.yaml
+  - catalog-service/deployment.yaml
   - whoami/deployment.yaml
   - gateway/middlewares.yaml
   - gateway/routes.yaml

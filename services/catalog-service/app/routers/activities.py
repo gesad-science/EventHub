@@ -8,12 +8,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import owned_activity, owned_event
 from app.models import Activity, ActivityResponsible, ActivityStatus, Event, EventStatus
+from app.outbox import record_event
 from app.utils import aware
 from app.schemas import (
     ActivityCreate, ActivityOut, ActivityUpdate, SeatsChange, SeatsOut,
 )
 
-router = APIRouter(tags=["Programação (organizador) — RF03"])
+router = APIRouter(tags=["Atividades — gestão"])
 
 
 def _validate(event: Event, starts, ends, opens, closes, capacity, seats_taken=0):
@@ -43,6 +44,9 @@ def create_activity(body: ActivityCreate, event: Event = Depends(owned_event),
     activity = Activity(**data, event_id=event.id)
     activity.responsibles = [ActivityResponsible(**r.model_dump()) for r in body.responsibles]
     db.add(activity)
+    record_event(db, activity, "created")
+    if event.status == EventStatus.PUBLISHED:
+        record_event(db, activity, "published")
     db.commit()
     return activity
 
@@ -76,6 +80,7 @@ def update_activity(body: ActivityUpdate, activity: Activity = Depends(owned_act
         setattr(activity, k, v)
     if body.responsibles is not None:
         activity.responsibles = [ActivityResponsible(**r.model_dump()) for r in body.responsibles]
+    record_event(db, activity, "updated")
     db.commit()
     return activity
 
@@ -86,8 +91,8 @@ def cancel_activity(activity: Activity = Depends(owned_activity), db: Session = 
         raise HTTPException(409, "Atividade já está cancelada")
     activity.status = ActivityStatus.CANCELLED
     activity.cancelled_at = datetime.now(timezone.utc)
+    record_event(db, activity, "cancelled")
     db.commit()
-    # TODO: publicar evento de domínio "activity.cancelled"
     return activity
 
 
@@ -95,6 +100,7 @@ def cancel_activity(activity: Activity = Depends(owned_activity), db: Session = 
 def delete_activity(activity: Activity = Depends(owned_activity), db: Session = Depends(get_db)):
     if activity.seats_taken > 0:
         raise HTTPException(409, "Atividade com inscritos não pode ser removida; cancele-a")
+    record_event(db, activity, "deleted")
     db.delete(activity)
     db.commit()
 
