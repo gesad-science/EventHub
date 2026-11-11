@@ -22,7 +22,7 @@ participante ──navegador──► Traefik ──► /provider/checkout/{id} 
 
 | Método e rota | Quem chama | O que faz |
 |---|---|---|
-| `POST /payments` | Registration, direto no Service `payment` (sem rota no gateway) | cria a cobrança e o checkout. É idempotente por `registrationId` |
+| `POST /payments` | Registration, direto no Service `payment` (sem rota no gateway; a NetworkPolicy só aceita pods `app=registration` e o Traefik) | cria a cobrança e o checkout. É idempotente por `registrationId` |
 | `GET /payments/{id}` | usuário, via gateway (JWT) | consulta uma cobrança |
 | `GET /payments?registrationId=&status=&limit=&offset=` | usuário, via gateway (JWT) | lista as cobranças visíveis |
 | `POST /webhooks/provider` | provedor, via gateway, sem JWT | resultado do checkout, com assinatura HMAC |
@@ -105,6 +105,11 @@ O envelope segue o padrão do projeto: `{ eventId, type, version, occurredAt, tr
 - **Reconciliação:** uma cobrança `PENDING` é conferida no provedor a cada 60 s, o que cobre webhook perdido. Se passar de `expiresAt` + 2 min sem o Registration avisar, ela expira sozinha e o checkout é cancelado.
 - **Idempotência:** só existe uma cobrança por `registrationId`. A idempotency key enviada ao provedor é o id da cobrança. O webhook é deduplicado pelo id do evento.
 - **Webhook:** o header é `Provider-Signature: t=<unix>,v1=<hex>`, com HMAC-SHA256 de `<t>.<corpo>`. Webhooks com mais de 5 min são recusados (proteção contra replay). Checkout ou valor que não batem com a cobrança são ignorados.
+
+## Segurança e rastreio
+
+- **Rede:** a NetworkPolicy `payment` só aceita conexões do Traefik e de pods com `app=registration`. Como não há autenticação entre serviços no protótipo, é isso que protege o `POST /payments`. A policy `fake-provider` deixa o provedor receber só do Payment e do Traefik, e sair só para o Traefik e o DNS.
+- **Logs:** toda transição sai com `registration=<id> trace=<trace id>`. O trace id vem do `traceparent` recebido no `POST /payments` e é o mesmo que vai nos eventos. Para seguir uma inscrição: `make logs s=payment | grep <registrationId>`.
 
 ## Configuração
 

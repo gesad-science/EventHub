@@ -9,7 +9,9 @@ resources:
   - identity/deployment.yaml
   - auth-verifier/deployment.yaml
   - payment/deployment.yaml
+  - payment/networkpolicy.yaml
   - fake-provider/deployment.yaml
+  - fake-provider/networkpolicy.yaml
   - whoami/deployment.yaml
   - gateway/middlewares.yaml
   - gateway/routes.yaml

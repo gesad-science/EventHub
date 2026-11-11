@@ -109,4 +109,9 @@ class Broker:
             await message.nack(requeue=True)
             return
         await message.ack()
-        log.info("evento %s (%s): %s", envelope.get("type"), envelope.get("eventId"), outcome)
+        payload = envelope.get("payload")
+        registration_id = payload.get("registrationId") if isinstance(payload, dict) else None
+        traceparent = envelope.get("traceparent") or ""
+        trace_id = traceparent.split("-")[1] if traceparent.count("-") == 3 else "-"
+        log.info("evento %s %s: %s (registration=%s trace=%s)", envelope.get("type"), envelope.get("eventId"),
+                 outcome, registration_id, trace_id)

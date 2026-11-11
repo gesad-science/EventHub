@@ -132,11 +132,24 @@ async def test_approved_webhook_confirms_and_publishes_once(client, provider, po
     assert event["payload"]["amountCents"] == 8990
 
 
-async def test_traceparent_is_propagated_to_events(client, provider, pool):
+async def test_traceparent_is_propagated_to_events(client, provider, pool, caplog):
     traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
     response = await client.post("/payments", json=new_payment_body(), headers={"traceparent": traceparent})
-    await send_webhook(client, provider, response.json())
+    with caplog.at_level("INFO", logger="app.service"):
+        await send_webhook(client, provider, response.json())
     assert (await outbox(pool))[0]["traceparent"] == traceparent
+    # RQ06: o log da transição tem a inscrição e o trace id, para correlacionar entre serviços.
+    registration_id = response.json()["registrationId"]
+    assert f"registration={registration_id} trace=0af7651916cd43dd8448eb211c80319c" in caplog.text
+
+
+async def test_finalized_payment_cannot_be_recreated(client, provider):
+    body = new_payment_body()
+    payment = (await client.post("/payments", json=body)).json()
+    await send_webhook(client, provider, payment, approved=False)
+    retry = await client.post("/payments", json=body)
+    assert retry.status_code == 409
+    assert "DECLINED" in retry.json()["detail"]
 
 
 async def test_declined_webhook(client, provider, pool):

@@ -14,14 +14,26 @@ status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 # Lê um campo (a.b.c) do JSON na entrada padrão.
 field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v=JSON.parse(s);for(const k of process.argv[1].split("."))v=v?.[k];console.log(typeof v==="object"&&v!==null?JSON.stringify(v):v)})' "$1"; }
 
-# Requisição de dentro do cluster (como o Registration faria): imprime o status e o corpo em linhas separadas.
+# Requisição como o Registration faria: imprime o status e o corpo em linhas separadas. Roda dentro do
+# pod do Payment em 127.0.0.1, porque a NetworkPolicy só deixa o Traefik e o Registration chegarem no Service.
 internal() { # método, caminho, corpo
   printf '%s' "${3:-}" | kubectl -n "$NS" exec -i deploy/payment -- python -c '
 import sys, httpx
 body = sys.stdin.read()
-r = httpx.request(sys.argv[1], "http://payment" + sys.argv[2], content=body or None,
+r = httpx.request(sys.argv[1], "http://127.0.0.1:8000" + sys.argv[2], content=body or None,
                   headers={"content-type": "application/json"}, timeout=10)
 print(r.status_code); print(r.text)' "$1" "$2"
+}
+# Tenta abrir uma conexão de dentro de um pod: imprime o status HTTP ou "bloqueado".
+reach_from_python() { # deployment, url
+  kubectl -n "$NS" exec "deploy/$1" -- python -c '
+import sys, httpx
+try: print(httpx.get(sys.argv[1], timeout=3).status_code)
+except httpx.TransportError: print("bloqueado")' "$2"
+}
+reach_from_node() { # deployment, url
+  kubectl -n "$NS" exec "deploy/$1" -- node -e '
+fetch(process.argv[1], { signal: AbortSignal.timeout(3000) }).then((r) => console.log(r.status), () => console.log("bloqueado"))' "$2"
 }
 # API de management do RabbitMQ, com as credenciais que o pod do payment já tem.
 rmq() { # método, caminho, corpo
@@ -67,6 +79,11 @@ echo "gateway: $GW"
 check "health do payment (com banco)" 200 "$(status "$GW/health/payment")"
 check "health do fake-provider" 200 "$(status "$GW/health/fake-provider")"
 check "POST /payments não é exposto no gateway" 404 "$(status -X POST "$GW/payments" -H 'content-type: application/json' -d '{}')"
+# NetworkPolicies: só o Traefik e o Registration chegam no Payment; o provedor só sai para o Traefik.
+check "outro serviço (identity) não alcança o Payment" bloqueado "$(reach_from_node identity http://payment/health)"
+check "provedor não alcança o Payment sem passar pelo gateway" bloqueado "$(reach_from_python fake-provider http://payment/health)"
+check "provedor não alcança outros serviços" bloqueado "$(reach_from_python fake-provider http://identity/health)"
+check "Payment alcança a API do provedor" 200 "$(reach_from_python payment http://fake-provider/health)"
 
 email="pay-$(date +%s)@example.com"
 curl -sf -X POST "$GW/auth/register" -H 'content-type: application/json' \

@@ -47,6 +47,13 @@ def new_traceparent() -> str:
     return f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
 
 
+def log_ctx(row: asyncpg.Record) -> str:
+    """Inscrição e trace id em todo log de transição: dá para seguir uma inscrição pelos logs de
+    todos os serviços com um grep só (o trace id vem do traceparent mandado pelo Registration)."""
+    trace_id = row["traceparent"].split("-")[1] if row["traceparent"] else "-"
+    return f"registration={row['registration_id']} trace={trace_id}"
+
+
 class PaymentService:
     def __init__(
         self,
@@ -98,10 +105,10 @@ class PaymentService:
                 ):
                     raise PaymentConflict("já existe uma cobrança para esta inscrição com outros dados")
 
-        if row["checkout_url"]:
-            return row, created
         if row["status"] != Status.PENDING:
             raise PaymentConflict(f"a cobrança desta inscrição já foi finalizada ({row['status']})")
+        if row["checkout_url"]:
+            return row, created
 
         # Mesma idempotency key em retries/concorrência: o provedor devolve o mesmo checkout.
         checkout = await self.provider.create_checkout(
@@ -115,7 +122,7 @@ class PaymentService:
         )
         async with self.pool.acquire() as conn:
             row = await repo.attach_checkout(conn, row["id"], checkout.id, checkout.url)
-        log.info("cobrança %s criada para a inscrição %s (checkout %s)", row["id"], row["registration_id"], checkout.id)
+        log.info("cobrança %s criada, checkout %s (%s)", row["id"], checkout.id, log_ctx(row))
         return row, created
 
     def _return_url(self, row: asyncpg.Record) -> str:
@@ -179,7 +186,8 @@ class PaymentService:
         if t is None:
             return "noop"
         await repo.apply(conn, row, t, failure_reason=None if approved else (reason or "declined"), card_last4=card_last4)
-        log.info("cobrança %s: %s -> %s%s", row["id"], row["status"], t.status, " (atrasado)" if t.late else "")
+        log.info("cobrança %s: %s -> %s%s (%s)", row["id"], row["status"], t.status,
+                 " (pagamento atrasado)" if t.late else "", log_ctx(row))
         return t.status.value
 
     # ---------- eventos do Registration (fila q.payment) ----------
@@ -206,7 +214,7 @@ class PaymentService:
             if t is None:
                 return "noop"
             await repo.apply(conn, row, t)
-        log.info("cobrança %s: %s -> %s por %s", row["id"], row["status"], t.status, event_type)
+        log.info("cobrança %s: %s -> %s por %s (%s)", row["id"], row["status"], t.status, event_type, log_ctx(row))
         self._on_change()
         return t.status.value
 
@@ -221,8 +229,8 @@ class PaymentService:
             except Exception as err:
                 delay = min(MAX_BACKOFF_SECONDS, 5 * 2 ** row["sync_attempts"])
                 level = logging.WARNING if isinstance(err, ProviderUnavailable) else logging.ERROR
-                log.log(level, "sync da cobrança %s falhou (%s); nova tentativa em %ss", row["id"], err, delay,
-                        exc_info=not isinstance(err, ProviderUnavailable))
+                log.log(level, "sync da cobrança %s falhou (%s); nova tentativa em %ss (%s)", row["id"], err, delay,
+                        log_ctx(row), exc_info=not isinstance(err, ProviderUnavailable))
                 async with self.pool.acquire() as conn:
                     await repo.reschedule(conn, row["id"], datetime.now(UTC) + timedelta(seconds=delay), failed=True)
         if rows:
@@ -248,7 +256,7 @@ class PaymentService:
                 t = on_refund_completed(Status(current["status"]))
                 if t:
                     await repo.apply(conn, current, t, refund_id=refund_id)
-                    log.info("cobrança %s estornada (%s)", row["id"], refund_id)
+                    log.info("cobrança %s estornada, %s (%s)", row["id"], refund_id, log_ctx(row))
                 else:
                     await repo.clear_action(conn, row["id"], Action.REFUND)
             return
@@ -274,7 +282,7 @@ class PaymentService:
             elif now >= deadline or (checkout and checkout.status in ("expired", "cancelled")):
                 t = on_deadline_passed(Status.PENDING)
                 await repo.apply(conn, current, t)
-                log.info("cobrança %s expirada pelo prazo", row["id"])
+                log.info("cobrança %s expirada pelo prazo (%s)", row["id"], log_ctx(row))
             else:
                 next_check = min(now + timedelta(seconds=self.settings.reconcile_interval_seconds), deadline)
                 await repo.reschedule(conn, row["id"], next_check)

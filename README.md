@@ -86,7 +86,7 @@ curl -s $GW/whoami -H "authorization: Bearer $TOKEN"   # mostra os X-User-* inje
 
 ### Pagamentos
 
-O participante não chama o Payment: o Registration chama `POST /payments` direto no Service `payment` (essa rota não existe no gateway) e devolve o `checkoutUrl`. O participante paga na página do provedor simulado, em `/provider/checkout/{id}` no gateway. O resultado volta por webhook assinado (`POST /webhooks/provider`, sem JWT) e sai no RabbitMQ como `payment.confirmed`, `payment.declined` ou `payment.refunded`. O contrato completo está em [services/payment/README.md](services/payment/README.md).
+O participante não chama o Payment: o Registration chama `POST /payments` direto no Service `payment` e devolve o `checkoutUrl`. Essa rota não existe no gateway, e a NetworkPolicy só deixa pods com `app=registration` e o Traefik chegarem no Payment. O participante paga na página do provedor simulado, em `/provider/checkout/{id}` no gateway. O resultado volta por webhook assinado (`POST /webhooks/provider`, sem JWT) e sai no RabbitMQ como `payment.confirmed`, `payment.declined` ou `payment.refunded`. O contrato completo está em [services/payment/README.md](services/payment/README.md).
 
 | Cartão de teste | Resultado |
 |---|---|
@@ -111,6 +111,8 @@ kubectl -n eventhub scale statefulset/rabbitmq --replicas=0                   # 
 Na `IngressRoute` do serviço, use os middlewares `strip-identity-headers` e depois `jwt-auth` (ou `jwt-auth-organizer`, que exige `organizer` ou `staff`). O serviço lê a identidade dos headers `X-User-*` e faz a autorização fina (por exemplo, RN07: `X-Org-Id` igual ao `org_id` do evento). Para outra combinação de papéis, crie um middleware com `address: http://auth-verifier.eventhub.svc.cluster.local/verify?roles=<papel1>,<papel2>`.
 
 O `strip-identity-headers` precisa vir antes: ele apaga headers `X-User-*` mandados pelo cliente, que senão chegariam ao serviço quando o token não tem aquele claim.
+
+O CNI do minikube (kindnet) aplica NetworkPolicy. O Payment e o provedor simulado têm policies em `infra/k8s/<serviço>/networkpolicy.yaml`. Um serviço novo que precise chamar o Payment direto tem que entrar no `from` da policy `payment`.
 
 ## Estrutura
 
