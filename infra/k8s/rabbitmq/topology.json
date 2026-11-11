@@ -1,0 +1,51 @@
+{
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "exchanges": [
+    { "name": "eventhub.events", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "eventhub.dlx", "vhost": "/", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+  ],
+  "queues": [
+    { "name": "q.catalog", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.catalog.dlq" } },
+    { "name": "q.registration", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.registration.dlq" } },
+    { "name": "q.payment", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.payment.dlq" } },
+    { "name": "q.notification", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.notification.dlq" } },
+    { "name": "q.checkin", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.checkin.dlq" } },
+    { "name": "q.certificates", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.certificates.dlq" } },
+    { "name": "q.reports", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": "eventhub.dlx", "x-dead-letter-routing-key": "q.reports.dlq" } },
+    { "name": "q.catalog.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.registration.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.payment.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.notification.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.checkin.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.certificates.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "q.reports.dlq", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "quorum" } }
+  ],
+  "bindings": [
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.catalog", "destination_type": "queue", "routing_key": "registration.seats.changed", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.registration", "destination_type": "queue", "routing_key": "catalog.activity.*", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.registration", "destination_type": "queue", "routing_key": "catalog.event.cancelled", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.registration", "destination_type": "queue", "routing_key": "payment.confirmed", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.registration", "destination_type": "queue", "routing_key": "payment.declined", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.payment", "destination_type": "queue", "routing_key": "registration.expired", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.payment", "destination_type": "queue", "routing_key": "registration.cancelled", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.payment", "destination_type": "queue", "routing_key": "registration.refund_requested", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.notification", "destination_type": "queue", "routing_key": "registration.#", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.notification", "destination_type": "queue", "routing_key": "payment.#", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.notification", "destination_type": "queue", "routing_key": "catalog.event.cancelled", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.notification", "destination_type": "queue", "routing_key": "certificate.issued", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.checkin", "destination_type": "queue", "routing_key": "registration.confirmed", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.checkin", "destination_type": "queue", "routing_key": "registration.cancelled", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.certificates", "destination_type": "queue", "routing_key": "attendance.checked_in", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.certificates", "destination_type": "queue", "routing_key": "catalog.activity.updated", "arguments": {} },
+    { "source": "eventhub.events", "vhost": "/", "destination": "q.reports", "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.catalog.dlq", "destination_type": "queue", "routing_key": "q.catalog.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.registration.dlq", "destination_type": "queue", "routing_key": "q.registration.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.payment.dlq", "destination_type": "queue", "routing_key": "q.payment.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.notification.dlq", "destination_type": "queue", "routing_key": "q.notification.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.checkin.dlq", "destination_type": "queue", "routing_key": "q.checkin.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.certificates.dlq", "destination_type": "queue", "routing_key": "q.certificates.dlq", "arguments": {} },
+    { "source": "eventhub.dlx", "vhost": "/", "destination": "q.reports.dlq", "destination_type": "queue", "routing_key": "q.reports.dlq", "arguments": {} }
+  ]
+}

@@ -1,0 +1,66 @@
+# Remove headers de identidade vindos do cliente. Sem isso, um cliente poderia mandar
+# X-Org-Id por conta própria e ele chegaria ao serviço quando o token não tem org_id.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: strip-identity-headers
+spec:
+  headers:
+    customRequestHeaders:
+      X-User-Id: ""
+      X-User-Email: ""
+      X-User-Roles: ""
+      X-Org-Id: ""
+---
+# Valida o JWT no auth-verifier e copia a identidade para a requisição encaminhada.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: jwt-auth
+spec:
+  forwardAuth:
+    address: http://auth-verifier.eventhub.svc.cluster.local/verify
+    # Não confia em X-Forwarded-* mandados pelo cliente (o verifier não usa esses headers).
+    trustForwardHeader: false
+    authResponseHeaders: [X-User-Id, X-User-Email, X-User-Roles, X-Org-Id]
+---
+# Mesma validação, exigindo papel de organizer ou staff (autorização grossa no gateway;
+# a fina, como RN07, fica em cada serviço).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: jwt-auth-organizer
+spec:
+  forwardAuth:
+    address: http://auth-verifier.eventhub.svc.cluster.local/verify?roles=organizer,staff
+    # Não confia em X-Forwarded-* mandados pelo cliente (o verifier não usa esses headers).
+    trustForwardHeader: false
+    authResponseHeaders: [X-User-Id, X-User-Email, X-User-Roles, X-Org-Id]
+---
+# Limita tentativas de login/cadastro por IP.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: auth-ratelimit
+spec:
+  rateLimit:
+    average: 10
+    period: 1s
+    burst: 20
+---
+# Health checks públicos: /health/<serviço> vira a rota de health interna do serviço.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: health-ready
+spec:
+  replacePath:
+    path: /health/ready
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: health-live
+spec:
+  replacePath:
+    path: /health

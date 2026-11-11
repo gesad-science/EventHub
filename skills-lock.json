@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "ai-commit-trailers": {
+      "source": "benedya/nestjs-skills",
+      "sourceType": "github",
+      "skillPath": "skills/ai-commit-trailers/SKILL.md",
+      "computedHash": "c847b97142d55a3d405941c232feda5208b03cee9b8fc8312547d994730630b6"
+    },
+    "nestjs-architecture-principles": {
+      "source": "benedya/nestjs-skills",
+      "sourceType": "github",
+      "skillPath": "skills/nestjs-architecture-principles/SKILL.md",
+      "computedHash": "fc903c2f287ed9cd3a8d4d3b34d39fbf332e975a5eb763f8858d242e8417808f"
+    }
+  }
+}

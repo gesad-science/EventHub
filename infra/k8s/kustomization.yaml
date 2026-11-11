@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: eventhub
+
+resources:
+  - namespace.yaml
+  - postgres
+  - rabbitmq
+  - identity/deployment.yaml
+  - auth-verifier/deployment.yaml
+  - whoami/deployment.yaml
+  - gateway/middlewares.yaml
+  - gateway/routes.yaml
+
+# Os arquivos em secrets/ são gerados por scripts/gen-secrets.sh e ficam fora do git.
+secretGenerator:
+  - name: postgres-credentials
+    envs: [secrets/postgres.env]
+  - name: rabbitmq-credentials
+    envs: [secrets/rabbitmq.env]
+  - name: rabbitmq-definitions
+    files: [users.json=secrets/rabbitmq-users.json]
+  - name: identity-secrets
+    envs: [secrets/identity.env]
+  - name: identity-jwt
+    files: [private.pem=secrets/jwt-private.pem]

@@ -141,6 +141,7 @@ celerybeat.pid
 # RabbitMQ
 mnesia/
 rabbitmq/
+!/infra/k8s/rabbitmq/
 rabbitmq-data/
 
 # ActiveMQ
@@ -218,4 +219,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-.env
+
+# EventHub
+node_modules/
+infra/k8s/secrets/*
+!infra/k8s/secrets/*.example
