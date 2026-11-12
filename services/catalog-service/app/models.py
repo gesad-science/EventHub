@@ -63,6 +63,9 @@ class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
         CheckConstraint("ends_at > starts_at", name="ck_event_period"),
+        CheckConstraint("seats_taken >= 0 AND seats_reserved >= 0", name="ck_event_seats_non_negative"),
+        CheckConstraint("capacity IS NULL OR (capacity >= 1 AND seats_taken + seats_reserved <= capacity)", name="ck_event_capacity"),
+        CheckConstraint("price >= 0", name="ck_event_price"),
         Index("ix_events_status_starts", "status", "starts_at"),
     )
 
@@ -81,6 +84,11 @@ class Event(Base):
     banner_url: Mapped[str | None] = mapped_column(String(500))
     website_url: Mapped[str | None] = mapped_column(String(500))
     contact_email: Mapped[str | None] = mapped_column(String(200))
+    capacity: Mapped[int | None] = mapped_column(Integer)
+    seats_taken: Mapped[int] = mapped_column(Integer, default=0)
+    seats_reserved: Mapped[int] = mapped_column(Integer, default=0)
+    seats_revision: Mapped[int] = mapped_column(Integer, default=-1)
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -102,6 +110,9 @@ class Activity(Base):
         CheckConstraint("ends_at > starts_at", name="ck_activity_period"),
         CheckConstraint("seats_taken >= 0", name="ck_seats_non_negative"),
         CheckConstraint("capacity IS NULL OR seats_taken <= capacity", name="ck_seats_within_capacity"),
+        CheckConstraint("seats_reserved >= 0 AND (capacity IS NULL OR "
+                        "(capacity >= 1 AND seats_taken + seats_reserved <= capacity))",
+                        name="ck_activity_registration_seats"),
         Index("ix_activities_event_starts", "event_id", "starts_at"),
     )
 
@@ -118,6 +129,8 @@ class Activity(Base):
     registration_required: Mapped[bool] = mapped_column(Boolean, default=True)
     capacity: Mapped[int | None] = mapped_column(Integer)  # None = ilimitado
     seats_taken: Mapped[int] = mapped_column(Integer, default=0)  # mantido pelo serviço de Inscrições
+    seats_reserved: Mapped[int] = mapped_column(Integer, default=0)
+    seats_revision: Mapped[int] = mapped_column(Integer, default=-1)
     registration_opens_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     registration_closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))

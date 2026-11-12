@@ -14,11 +14,16 @@ No cadastro público, o organizador informa o nome de uma nova organização;
 Identity cria ambos atomicamente e emite o `org_id` no JWT após o login.
 Não há aprovação nem cadastro em uma organização existente neste protótipo.
 
-As demais funcionalidades permanecem simuladas por padrão. Inscrições usam
-uma cópia local da atividade obtida do catálogo; não modificam vagas reais.
-Gráficos e métricas de inscrição são demonstrativos. `VITE_DATA_SOURCE=api`
-seleciona adapters HTTP experimentais para esses outros serviços, cujos
-contratos ainda não foram integrados.
+Registration é real e usa PostgreSQL próprio, snapshots de eventos e atividades,
+outbox e deduplicação de eventos. O Catalog recebe `registration.seats.changed`
+e aplica somente revisões mais novas. Inscrições nunca chamam rotas internas de
+vagas no Catalog; essas rotas foram removidas.
+
+Os adapters HTTP propostos e os mocks antigos de inscrição/pagamento foram
+removidos. Payment ainda não está implementado: inscrições pagas ficam pendentes
+até expirar. Outros serviços ausentes exibem placeholders explícitos ou estados
+vazios. Indicadores de inscrições e ocupação usam dados reais; séries temporais
+ainda não possuem backend e começam vazias.
 
 O proxy de desenvolvimento não faz parte do build. Em produção é necessário
 um proxy reverso para os mesmos caminhos ou configurar CORS ao usar uma origem

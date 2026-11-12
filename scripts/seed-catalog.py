@@ -52,6 +52,7 @@ def main():
                 "title": title, "description": description, "modality": "ONLINE",
                 "online_url": "https://example.com/eventhub",
                 "starts_at": starts.isoformat(), "ends_at": ends.isoformat(),
+                "capacity": 100, "seats_taken": 0, "price": 0,
             }, token)
         event_id = event["id"]
         if not matching:

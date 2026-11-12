@@ -1,7 +1,7 @@
 # Contratos usados pelo frontend
 
 Os endpoints abaixo são acessados pelo gateway. O contrato completo do catálogo
-está em `/api/v1/docs` quando o ambiente estiver em execução.
+está em `/catalog/docs`; Registration possui `/registration/docs`.
 
 | Serviço | Método e caminho | Finalidade |
 |---|---|---|
@@ -19,6 +19,13 @@ está em `/api/v1/docs` quando o ambiente estiver em execução.
 | Catalog | `POST /api/v1/events/{id}/cancel` | Cancelar com `{ "reason": "..." }` |
 | Catalog | `GET, POST /api/v1/events/{id}/activities` | Listar e criar atividades |
 | Catalog | `PATCH /api/v1/activities/{id}` | Editar atividade |
+| Registration | `POST /api/v1/registrations` | Inscrever com `{targetId}` e `Idempotency-Key` |
+| Registration | `GET /api/v1/registrations/me` | Inscrições do participante |
+| Registration | `GET /api/v1/registrations/managed` | Inscrições da organização |
+| Registration | `GET /api/v1/registrations/{id}` | Consulta do próprio participante |
+| Registration | `POST /api/v1/registrations/{id}/cancel` | Cancelar; evento cancela atividades em cascata |
+| Registration | `PATCH /api/v1/registrations/events/{id}/seats` | Configurar `{capacity, occupied}` com autorização da organização |
+| Registration | `PATCH /api/v1/registrations/activities/{id}/capacity` | Alterar capacidade sem violar inscrições/reservas |
 
 O catálogo utiliza campos em `snake_case`, datas ISO com fuso, modalidades
 `PRESENCIAL`, `ONLINE` e `HIBRIDO` e capacidade eventualmente nula
@@ -30,5 +37,11 @@ O cadastro de organizador é público e cria uma organização própria; não ac
 associação a uma organização existente nem permite escolher outros papéis. A
 criação da conta e da organização é atômica.
 
-Os contratos dos outros serviços são experimentais: no modo padrão, as ações
-são executadas localmente e não são chamadas REST reais.
+Eventos expõem `capacity`, `seats_taken`, `seats_reserved`, `seats_available`
+e `price`. A criação define capacidade, ocupação inicial e preço; após a criação,
+capacidade e ocupação são configuradas no Registration, não por PATCH do Catalog.
+Isso também vale para a capacidade das atividades. Capacidade nula preserva
+eventos/atividades ilimitados; valores finitos devem ser inteiros positivos.
+As inscrições retornam `kind` (`event` ou `activity`), `eventId`, `activityId`
+(nulo para evento), preço e estado. Não existe endpoint público para confirmar
+pagamento: o Payment será integrado em uma entrega futura.

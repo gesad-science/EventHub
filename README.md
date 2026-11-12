@@ -32,6 +32,8 @@ Outros comandos:
 | `make smoke-catalog` | testa o catálogo e a autenticação pelo gateway |
 | `make test-catalog-events` | testa publicação, rollback e recuperação do outbox no cluster |
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
+| `make smoke-registration` | valida 200 requisições para 50 vagas, cascata, ocupação e expiração |
+| `make test-registration-snapshots` | verifica ordenação, criação concorrente e capacidade; limpa os dados próprios do teste |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
 | `make dashboard` | dashboard do Traefik em http://localhost:9000/dashboard/ |
@@ -49,7 +51,7 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / whoami (e, depois, registration, payment...)
+          identity / catalog-service / registration / whoami (Payment ainda não implementado)
 
 PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
@@ -61,6 +63,7 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 | identity | TS / Fastify + `pg` + `jose` | cadastro, login, emissão do JWT RS256, JWKS público |
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
+| registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -75,6 +78,23 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 - `GET /auth/me` (protegida) devolve o usuário do token.
 - `GET /.well-known/jwks.json` publica a chave pública.
 - `GET /auth/docs` abre o OpenAPI do identity.
+
+### Inscrições reais
+
+Eventos possuem capacidade, preço e ocupação inicial. O Registration mantém
+snapshots alimentados pelos eventos do Catalog e é a autoridade de vagas.
+Inscrever-se em uma atividade inscreve também no evento atomicamente; o inverso
+não ocorre. Cancelar a inscrição no evento cancela as atividades e libera vagas.
+O Catalog recebe projeções versionadas pelo RabbitMQ (consistência eventual).
+
+Pagamentos de evento e atividade são separados; o Payment ainda não existe,
+portanto inscrições pagas ficam pendentes e expiram em 15 minutos. Reservas
+pendentes bloqueiam vagas, mas não entram na contagem de ocupação confirmada.
+Organizadores podem definir o total ocupado, nunca inferior às confirmações.
+
+As APIs internas antigas de reserva/liberação no Catalog foram removidas,
+assim como os mocks de inscrições e o checkout com aprovação fictícia.
+Veja [o fluxo no frontend](FrontEnd/README.md).
 
 Com o gateway acessível em `localhost:8080` (ou `GATEWAY_URL` configurada),
 `make smoke-organizer` verifica cadastro, login, gestão e isolamento entre

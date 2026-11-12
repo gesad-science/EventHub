@@ -67,7 +67,7 @@ def main():
             "capacity": 12,
         }, token)
         activity_id = activity["id"]
-        call("PATCH", f"/api/v1/activities/{activity_id}", 200, {"capacity": 11}, token)
+        call("PATCH", f"/api/v1/activities/{activity_id}", 200, {"title": "Atividade atualizada"}, token)
         call("POST", f"/api/v1/events/{event_id}/publish", 200, token=token)
         call("GET", f"/api/v1/events/{event_id}", 200, token=token)
         call("PATCH", f"/api/v1/activities/{activity_id}", 422, {"capacity": -1}, token)

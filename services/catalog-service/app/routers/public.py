@@ -89,7 +89,7 @@ def get_schedule(
         conds.append(Activity.ends_at >= start)
     if only_available:
         conds += [Activity.status == ActivityStatus.SCHEDULED,
-                  or_(Activity.capacity.is_(None), Activity.seats_taken < Activity.capacity)]
+                  or_(Activity.capacity.is_(None), Activity.seats_taken + Activity.seats_reserved < Activity.capacity)]
     elif not include_cancelled:
         conds.append(Activity.status == ActivityStatus.SCHEDULED)
     return db.scalars(select(Activity).where(*conds).order_by(Activity.starts_at)).all()

@@ -4,8 +4,8 @@ Testes end-to-end (caixa-preta) do microserviço de Catálogo do EventHub.
 
 - Só usa a biblioteca padrão do Python (3.9+): nenhuma dependência para instalar.
 - Assume que o serviço JÁ ESTÁ rodando.
-- Acessa o serviço diretamente, sem autenticação; habilite ENABLE_LEGACY_SEATS_API
-  apenas no ambiente isolado de teste para exercitar as rotas legadas de vagas.
+- Acessa o serviço diretamente em ambiente isolado de teste.
+- Inscrições e concorrência são testadas por make smoke-registration no gateway.
 - Cada execução usa um identificador único (organização, títulos, cidade), então
   pode ser repetida sem colidir com dados anteriores.
   (A API não tem DELETE de evento: os dados de teste ficam no banco.)
@@ -14,7 +14,7 @@ Uso:
     python test_catalog_e2e.py
     python test_catalog_e2e.py --base-url http://localhost:8000
     EVENTHUB_URL=http://catalogo:8000 python test_catalog_e2e.py
-    python test_catalog_e2e.py -k seats        # roda só testes cujo nome contém "seats"
+    python test_catalog_e2e.py -k public       # roda só testes cujo nome contém "public"
     python test_catalog_e2e.py -v              # mostra detalhes das falhas
 
 Código de saída: 0 se tudo passou, 1 se algum teste falhou.
@@ -29,7 +29,6 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import namedtuple
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 Resp = namedtuple("Resp", "status body")
@@ -371,80 +370,6 @@ def public_activity_detail():
     expect_status(public(f"/api/v1/public/activities/{uuid.uuid4()}"), 404, "atividade inexistente")
 
 
-# ------------------------------------------------------------------ controle de vagas
-@test
-def seats_reserve_until_sold_out():
-    c = ctx["act_c"]["id"]
-    r = api("POST", f"/internal/activities/{c}/seats/reserve", {}, org=None)
-    expect_status(r, 200, "primeira reserva")
-    expect(r.body["seats_taken"] == 1 and r.body["seats_available"] == 0, f"{r.body}")
-    expect_status(api("POST", f"/internal/activities/{c}/seats/reserve", {}, org=None), 409, "reserva acima da capacidade")
-    expect_status(api("POST", f"/internal/activities/{uuid.uuid4()}/seats/reserve", {}, org=None), 404, "atividade inexistente")
-    expect_status(api("POST", f"/internal/activities/{c}/seats/reserve", {"quantity": 0}, org=None), 422, "quantidade 0")
-
-    d = public(f"/api/v1/public/activities/{c}").body
-    expect(d["registration_status"] == "SOLD_OUT" and d["seats_available"] == 0, f"deveria estar esgotada: {d}")
-    avail = public(f"/api/v1/public/events/{eid()}/activities?only_available=true").body
-    expect(all(a["id"] != c for a in avail), "atividade esgotada apareceu em only_available")
-
-
-@test
-def seats_release():
-    c = ctx["act_c"]["id"]
-    expect_status(api("POST", f"/internal/activities/{c}/seats/release", {"quantity": 5}, org=None), 409, "liberar mais do que ocupado")
-    r = api("POST", f"/internal/activities/{c}/seats/release", {}, org=None)
-    expect_status(r, 200)
-    expect(r.body["seats_taken"] == 0 and r.body["seats_available"] == 1, f"{r.body}")
-    expect(public(f"/api/v1/public/activities/{c}").body["registration_status"] == "OPEN", "deveria reabrir")
-
-
-@test
-def seats_unlimited_activity_never_sells_out():
-    b = ctx["act_b"]["id"]
-    r = api("POST", f"/internal/activities/{b}/seats/reserve", {"quantity": 500}, org=None)
-    expect_status(r, 200)
-    expect(r.body["seats_available"] is None, "atividade ilimitada não deve ter seats_available")
-    api("POST", f"/internal/activities/{b}/seats/release", {"quantity": 500}, org=None)
-
-
-@test
-def seats_no_overbooking_under_concurrency():
-    a = ctx["act_a"]["id"]          # capacidade 5
-    def reserve(_):
-        return api("POST", f"/internal/activities/{a}/seats/reserve", {}, org=None).status
-    with ThreadPoolExecutor(max_workers=20) as ex:
-        codes = list(ex.map(reserve, range(20)))
-    ok, conflict = codes.count(200), codes.count(409)
-    final = public(f"/api/v1/public/activities/{a}").body
-    expect(ok == 5, f"deveriam ser aceitas exatamente 5 reservas, foram {ok} (códigos: {sorted(set(codes))})")
-    expect(conflict == 15, f"as outras 15 deveriam ser 409, foram {conflict}")
-    expect(final["seats_taken"] == 5 and final["seats_available"] == 0, f"estado final: {final}")
-    api("POST", f"/internal/activities/{a}/seats/release", {"quantity": 5}, org=None)  # limpa
-
-
-@test
-def capacity_cannot_drop_below_seats_taken():
-    c = ctx["act_c"]["id"]
-    ctx2 = api("POST", f"/api/v1/events/{eid()}/activities", activity_payload(
-        title="Sessão técnica", type="SESSAO_TECNICA", capacity=10,
-        starts_at=iso(D3 + timedelta(hours=9)), ends_at=iso(D3 + timedelta(hours=10))))
-    expect_status(ctx2, 201)
-    d = ctx2.body
-    ctx["act_d"] = d
-    api("POST", f"/internal/activities/{d['id']}/seats/reserve", {"quantity": 6}, org=None)
-    expect_status(api("PATCH", f"/api/v1/activities/{d['id']}", {"capacity": 3}), 422, "capacity < seats_taken")
-    expect_status(api("PATCH", f"/api/v1/activities/{d['id']}", {"capacity": 8}), 200, "capacity >= seats_taken")
-
-
-@test
-def activity_with_attendees_cannot_be_deleted_but_empty_can():
-    d = ctx["act_d"]["id"]
-    expect_status(api("DELETE", f"/api/v1/activities/{d}"), 409, "apagar com inscritos")
-    api("POST", f"/internal/activities/{d}/seats/release", {"quantity": 6}, org=None)
-    expect_status(api("DELETE", f"/api/v1/activities/{d}"), 204, "apagar sem inscritos")
-    expect_status(api("GET", f"/api/v1/activities/{d}"), 404, "atividade apagada")
-
-
 # ------------------------------------------------------------------- cancelamentos
 @test
 def cancel_activity():
@@ -454,7 +379,6 @@ def cancel_activity():
     expect(r.body["status"] == "CANCELLED" and r.body["registration_status"] == "CANCELLED", f"{r.body}")
     expect_status(api("POST", f"/api/v1/activities/{c}/cancel"), 409, "cancelar duas vezes")
     expect_status(api("PATCH", f"/api/v1/activities/{c}", {"title": "novo título"}), 409, "editar cancelada")
-    expect_status(api("POST", f"/internal/activities/{c}/seats/reserve", {}, org=None), 409, "reservar em cancelada")
     sched = public(f"/api/v1/public/events/{eid()}/activities").body
     expect(any(a["id"] == c and a["status"] == "CANCELLED" for a in sched), "cancelada deve continuar visível na programação")
     sched = public(f"/api/v1/public/events/{eid()}/activities?include_cancelled=false").body

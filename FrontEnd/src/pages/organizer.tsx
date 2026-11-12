@@ -94,14 +94,14 @@ export function OrganizerDashboard() {
           TicketCheck,
           metrics.data.registrations,
           "Inscrições",
-          "Simulado",
+          "Registration real",
           "bg-violet-50 text-violet-600",
         ],
         [
           TrendingUp,
           `${metrics.data.occupancyRate}%`,
           "Taxa de ocupação",
-          "Simulada",
+          "Projeção do catálogo",
           "bg-emerald-50 text-emerald-600",
         ],
         [
@@ -120,7 +120,7 @@ export function OrganizerDashboard() {
       <PageHeader
         eyebrow="Visão operacional"
         title="Dashboard"
-        description="Eventos do catálogo real; inscrições, ocupação e demais indicadores são simulados."
+        description="Eventos, inscrições e ocupação reais. Payment e demais serviços ainda não implementados."
         action={
           <div className="flex gap-2">
             <Link to="/organizador/eventos/novo">
@@ -416,7 +416,18 @@ export function EventFormPage() {
     queryFn: () => services.catalog.getManagedEvent(eventId!),
   })
   const save = useMutation({
-    mutationFn: services.catalog.saveEvent,
+    mutationFn: async (input: Parameters<typeof services.catalog.saveEvent>[0]) => {
+      if (input.id && input.capacity !== null && input.capacity !== undefined) {
+        await services.registration.configureEventSeats(input.id, input.capacity, input.occupied ?? 0)
+        try {
+          return await services.catalog.saveEvent(input)
+        } catch (error) {
+          cache.invalidateQueries()
+          throw new Error(`Vagas atualizadas, mas os demais dados do evento não foram salvos: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      return services.catalog.saveEvent(input)
+    },
     onSuccess: (event) => {
       toast(eventId ? "Evento atualizado" : "Evento criado como rascunho")
       cache.invalidateQueries({ queryKey: ["managed-events"] })
@@ -444,7 +455,13 @@ export function EventFormPage() {
     const modality = String(data.get("modality")) as Event["modality"]
     const venue = String(data.get("venue") || "").trim()
     const onlineUrl = String(data.get("onlineUrl") || "").trim()
-    save.mutate({
+    const capacity = Number(data.get("capacity"))
+    const occupied = Number(data.get("occupied"))
+    if (occupied > capacity) {
+      toast("Vagas ocupadas não podem exceder a capacidade.", "error")
+      return
+    }
+    const input = {
       id: eventId,
       name,
       description,
@@ -455,7 +472,9 @@ export function EventFormPage() {
       onlineUrl,
       startDate: starts.toISOString(),
       endDate: ends.toISOString(),
-    })
+      capacity, occupied, price: Number(data.get("price")),
+    }
+    save.mutate(input)
   }
   if (eventId && query.isLoading) return <LoadingState />
   if (eventId && query.error) return <ErrorState error={query.error} />
@@ -482,6 +501,19 @@ export function EventFormPage() {
               required
               className="min-h-28 rounded-xl border border-[#d8deea] p-3 text-sm outline-none focus:border-[#276EF1]"
             />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">
+            Capacidade total do evento
+            <Input type="number" name="capacity" min="1" step="1" required defaultValue={event?.capacity ?? 100} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">
+            Total de vagas ocupadas
+            <Input type="number" name="occupied" min="0" step="1" required defaultValue={event?.occupied ?? 0} />
+            <span className="text-xs font-normal">Inclua inscrições confirmadas; não pode ser menor que elas.</span>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">
+            Preço da inscrição no evento
+            <Input type="number" name="price" min="0" step="0.01" required defaultValue={event?.price ?? 0} />
           </label>
           <label className="grid gap-1.5 text-sm font-semibold">
             Modalidade
@@ -706,9 +738,11 @@ export function ManageActivitiesPage() {
 }
 
 function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
+  const { eventId } = useParams()
   const query = useQuery({
     queryKey: ["registrations", "all"],
     queryFn: services.registration.listAll,
+    refetchInterval: 3000,
   })
   const cache = useQueryClient()
   const toast = useToast()
@@ -741,7 +775,7 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                 <tr>
                   <th className="px-6 py-3">Inscrição</th>
                   <th>Participante</th>
-                  <th>Atividade</th>
+                  <th>Evento ou atividade</th>
                   <th>Status</th>
                   <th>Presença</th>
                   {checkin && <th />}
@@ -749,7 +783,7 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
               </thead>
               <tbody>
                 {query.data
-                  ?.filter((item) => item.id.includes(search))
+                  ?.filter((item) => item.id.includes(search) && (!eventId || item.eventId === eventId))
                   .map((registration) => (
                     <tr
                       key={registration.id}
@@ -759,11 +793,9 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                         {registration.id}
                       </td>
                       <td>
-                        {registration.participantId === "user-participant"
-                          ? "Marina Alves"
-                          : "João Mendes"}
+                        {registration.participantId}
                       </td>
-                      <td className="font-medium">{registration.activityId}</td>
+                      <td className="font-medium">{registration.kind === "event" ? `Evento ${registration.eventId}` : `Atividade ${registration.activityId}`}</td>
                       <td>
                         <Badge status={registration.status} />
                       </td>

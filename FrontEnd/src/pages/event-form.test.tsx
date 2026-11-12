@@ -48,6 +48,7 @@ describe("criação de eventos", () => {
     await waitFor(() => expect(saveEvent).toHaveBeenCalledOnce())
     expect(saveEvent.mock.calls[0][0]).toMatchObject({
       name: "Evento híbrido", modality: "Híbrido", venue: "Auditório", city: "Fortaleza",
+      capacity: 100, occupied: 0, price: 0,
       onlineUrl: "https://example.com",
       startDate: new Date("2027-05-01T10:00").toISOString(),
       endDate: new Date("2027-05-02T10:00").toISOString(),

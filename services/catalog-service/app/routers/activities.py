@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_, select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,7 +11,7 @@ from app.models import Activity, ActivityResponsible, ActivityStatus, Event, Eve
 from app.outbox import record_event
 from app.utils import aware
 from app.schemas import (
-    ActivityCreate, ActivityOut, ActivityUpdate, SeatsChange, SeatsOut,
+    ActivityCreate, ActivityOut, ActivityUpdate,
 )
 
 router = APIRouter(tags=["Atividades — gestão"])
@@ -75,7 +75,7 @@ def update_activity(body: ActivityUpdate, activity: Activity = Depends(owned_act
             raise HTTPException(422, f"{non_null} não pode ser nulo")
     g = lambda k: data.get(k, getattr(activity, k))  # noqa: E731
     _validate(activity.event, g("starts_at"), g("ends_at"), g("registration_opens_at"),
-              g("registration_closes_at"), g("capacity"), activity.seats_taken)
+              g("registration_closes_at"), g("capacity"), activity.seats_taken + activity.seats_reserved)
     for k, v in data.items():
         setattr(activity, k, v)
     if body.responsibles is not None:
@@ -98,60 +98,8 @@ def cancel_activity(activity: Activity = Depends(owned_activity), db: Session = 
 
 @router.delete("/api/v1/activities/{activity_id}", status_code=204)
 def delete_activity(activity: Activity = Depends(owned_activity), db: Session = Depends(get_db)):
-    if activity.seats_taken > 0:
+    if activity.seats_taken + activity.seats_reserved > 0:
         raise HTTPException(409, "Atividade com inscritos não pode ser removida; cancele-a")
     record_event(db, activity, "deleted")
     db.delete(activity)
     db.commit()
-
-
-# ---------- Uso interno (serviço de Inscrições) ----------
-internal = APIRouter(prefix="/internal/activities", tags=["Interno — controle de vagas"])
-
-
-def _seats_out(row) -> SeatsOut:
-    id_, capacity, taken = row
-    return SeatsOut(activity_id=id_, capacity=capacity, seats_taken=taken,
-                    seats_available=None if capacity is None else capacity - taken)
-
-
-@internal.post("/{activity_id}/seats/reserve", response_model=SeatsOut)
-def reserve_seats(activity_id: uuid.UUID, body: SeatsChange, db: Session = Depends(get_db)):
-    """Reserva atômica: o UPDATE condicional evita overbooking sob concorrência."""
-    stmt = (
-        update(Activity)
-        .where(
-            Activity.id == activity_id,
-            Activity.status == ActivityStatus.SCHEDULED,
-            or_(Activity.capacity.is_(None),
-                Activity.seats_taken + body.quantity <= Activity.capacity),
-        )
-        .values(seats_taken=Activity.seats_taken + body.quantity)
-        .returning(Activity.id, Activity.capacity, Activity.seats_taken)
-    )
-    row = db.execute(stmt).first()
-    if row is None:
-        db.rollback()
-        if db.get(Activity, activity_id) is None:
-            raise HTTPException(404, "Atividade não encontrada")
-        raise HTTPException(409, "Sem vagas disponíveis ou atividade cancelada")
-    db.commit()
-    return _seats_out(row)
-
-
-@internal.post("/{activity_id}/seats/release", response_model=SeatsOut)
-def release_seats(activity_id: uuid.UUID, body: SeatsChange, db: Session = Depends(get_db)):
-    stmt = (
-        update(Activity)
-        .where(Activity.id == activity_id, Activity.seats_taken >= body.quantity)
-        .values(seats_taken=Activity.seats_taken - body.quantity)
-        .returning(Activity.id, Activity.capacity, Activity.seats_taken)
-    )
-    row = db.execute(stmt).first()
-    if row is None:
-        db.rollback()
-        if db.get(Activity, activity_id) is None:
-            raise HTTPException(404, "Atividade não encontrada")
-        raise HTTPException(409, "Quantidade a liberar maior que as vagas ocupadas")
-    db.commit()
-    return _seats_out(row)

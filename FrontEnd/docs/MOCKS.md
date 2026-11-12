@@ -1,16 +1,13 @@
-# Simulações e cenários
+# Serviços ainda não implementados
 
-Eventos, atividades e usuários não são fornecidos por fixtures da aplicação:
-catálogo e autenticação são reais. Os demais adapters iniciam com dados vazios
-e persistem o estado em `localStorage[eventhub:mock:v2]`. Ao simular uma
-inscrição, uma cópia local da atividade é consultada no catálogo. As vagas
-reais não são reservadas nem atualizadas; a listagem pública continua
-mostrando os valores do catálogo.
+Catálogo, identidade e inscrições são reais, sem store de inscrições no
+localStorage. Os controles demo afetam apenas os placeholders de serviços
+ausentes; restaurá-los não apaga inscrições ou eventos no servidor.
 
-Os controles demo na barra lateral permitem simular indisponibilidade, timeout
-e falha de notificação, ou restaurar o estado local. A restauração preserva a
-sessão atual e não apaga eventos no servidor. Os cenários afetam apenas os
-adapters simulados, não o gateway ou o catálogo.
+Payment não aprova pagamentos no navegador. Inscrições pagas ficam pendentes
+por 15 minutos no Registration e depois expiram, liberando vagas.
 
-O navegador não simula concorrência distribuída, filas, webhooks ou transações
-entre serviços. Pagamentos, indicadores e gráficos são demonstrativos.
+Notificações e certificados iniciam vazios. Check-in e download de certificado
+sem backend retornam erro explícito de funcionalidade não implementada.
+Indicadores de eventos, inscrições e ocupação consultam dados reais;
+séries temporais continuam vazias.

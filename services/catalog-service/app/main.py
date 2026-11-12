@@ -10,7 +10,10 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
-from app.database import Base, engine
+from app.database import Base, engine, SessionLocal
+from app.models import Event, Activity
+from app.seats_projection import consume_seats, migrate_seats
+from app.outbox import record_event
 from app.outbox import TRACEPARENT, relay, traceparent_context
 from app.routers import activities, events, public
 
@@ -19,16 +22,27 @@ from app.routers import activities, events, public
 async def lifespan(_: FastAPI):
     # Para evoluir o schema em produção, trocar por migrações Alembic.
     Base.metadata.create_all(engine)
+    migrate_seats()
+    with SessionLocal.begin() as db:
+        for event in db.query(Event).all():
+            record_event(db, event, "updated")
+        for activity in db.query(Activity).all():
+            record_event(db, activity, "updated")
     stop = threading.Event()
     worker = threading.Thread(target=relay, args=(stop,), name="outbox-relay")
     worker.start()
+    consumer = threading.Thread(target=consume_seats, args=(stop,), name="seats-projection")
+    consumer.start()
     try:
         yield
     finally:
         stop.set()
         worker.join(timeout=15)
+        consumer.join(timeout=15)
         if worker.is_alive():
             raise RuntimeError("outbox relay não encerrou")
+        if consumer.is_alive():
+            raise RuntimeError("consumidor de vagas não encerrou")
 
 
 app = FastAPI(
@@ -49,8 +63,6 @@ app = FastAPI(
 
 app.include_router(events.router)
 app.include_router(activities.router)
-if settings.enable_legacy_seats_api:
-    app.include_router(activities.internal)
 app.include_router(public.router)
 
 

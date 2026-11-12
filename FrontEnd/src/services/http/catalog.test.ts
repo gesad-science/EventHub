@@ -6,6 +6,7 @@ const event = {
   id: "event-id", organization_id: "org-id", title: "Evento real", description: null,
   modality: "ONLINE", venue: null, city: null, online_url: "https://example.com",
   banner_url: null, starts_at: "2027-01-01T10:00:00Z", ends_at: "2027-01-02T10:00:00Z",
+  capacity: 100, seats_taken: 0, seats_reserved: 0, seats_available: 100, price: "0",
 }
 const activity = {
   id: "activity-id", event_id: "event-id", title: "Atividade real", description: null,
@@ -22,6 +23,24 @@ afterEach(() => {
 })
 
 describe("catálogo HTTP", () => {
+  it("edita capacidade de atividade no Registration e metadados no Catalog", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(reply({ capacity: 7 }))
+      .mockResolvedValueOnce(reply({ ...activity, capacity: 7, seats_available: 7 }))
+    vi.stubGlobal("fetch", fetch)
+    await catalogService.saveActivity("event-id", { id: "activity-id", name: "Atividade editada", capacity: 7 })
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/registrations/activities/activity-id/capacity")
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ capacity: 7 })
+    expect(fetch.mock.calls[1][0]).toBe("/api/v1/activities/activity-id")
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).not.toHaveProperty("capacity")
+  })
+
+  it("informa falha parcial após salvar capacidade", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reply({ capacity: 7 }))
+      .mockResolvedValueOnce(reply({ detail: "Serviço indisponível" }, 503)))
+    await expect(catalogService.saveActivity("event-id", { id: "activity-id", name: "Atividade editada", capacity: 7 }))
+      .rejects.toMatchObject({ code: "PARTIAL_UPDATE", message: expect.stringContaining("Capacidade atualizada") })
+  })
+
   it("consulta todas as páginas públicas e adapta modalidade e valores", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(reply({ items: [event], total: 2 }))

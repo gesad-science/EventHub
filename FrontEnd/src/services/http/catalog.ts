@@ -3,6 +3,7 @@ import type { CatalogService } from "@/services/contracts"
 import { ServiceError } from "@/services/contracts"
 import type { Activity, Event } from "@/types/domain"
 import { request } from "./client"
+import { registrationService } from "./registration"
 
 const eventSchema = z.object({
   id: z.string(), organization_id: z.string(), title: z.string(),
@@ -10,6 +11,8 @@ const eventSchema = z.object({
   venue: z.string().nullable(), city: z.string().nullable(), online_url: z.string().nullable(),
   banner_url: z.string().nullable(), starts_at: z.string(), ends_at: z.string(),
   status: z.enum(["DRAFT", "PUBLISHED", "CANCELLED"]).optional(),
+  capacity: z.number().nullable(), seats_taken: z.number(), seats_reserved: z.number(),
+  seats_available: z.number().nullable(), price: z.union([z.string(), z.number()]),
 })
 const activitySchema = z.object({
   id: z.string(), event_id: z.string(), title: z.string(), description: z.string().nullable(),
@@ -31,6 +34,8 @@ function eventFromApi(value: unknown): Event {
     startDate: event.starts_at, endDate: event.ends_at,
     status: (event.status ?? "PUBLISHED").toLowerCase() as Event["status"],
     cover: event.banner_url ?? "",
+    capacity: event.capacity, occupied: event.seats_taken, reserved: event.seats_reserved,
+    available: event.seats_available, price: Number(event.price),
   }
 }
 
@@ -42,7 +47,7 @@ function activityFromApi(value: unknown): Activity {
     speaker: activity.responsibles.map((item) => item.name).join(", "),
     startsAt: activity.starts_at, endsAt: activity.ends_at, price: Number(activity.price),
     capacity: activity.capacity, available: activity.seats_available,
-    registrationStatus: activity.registration_status, waitlistEnabled: false, rules: [],
+    registrationStatus: activity.registration_status,
   }
 }
 
@@ -54,6 +59,8 @@ function eventBody(input: Partial<Event> & Pick<Event, "name">) {
     ...(modality === "Online" ? { online_url: input.location } : { venue: input.venue ?? input.location, city: input.city || null }),
     ...(modality === "Híbrido" ? { online_url: input.onlineUrl } : {}),
     starts_at: input.startDate, ends_at: input.endDate,
+    price: input.price,
+    ...(!input.id ? { capacity: input.capacity, seats_taken: input.occupied ?? 0 } : {}),
   }
 }
 
@@ -98,13 +105,27 @@ export const catalogService: CatalogService = {
     }))
   },
   async saveActivity(eventId, input) {
-    return activityFromApi(await request(input.id ? `/api/v1/activities/${input.id}` : `/api/v1/events/${eventId}/activities`, {
-      method: input.id ? "PATCH" : "POST",
-      body: JSON.stringify({
-        title: input.name, description: input.description, location: input.location,
-        starts_at: input.startsAt, ends_at: input.endsAt, price: input.price,
-        capacity: input.capacity, ...(input.speaker ? { responsibles: [{ name: input.speaker }] } : {}),
-      }),
-    }))
+    const configureCapacity = Boolean(input.id && input.capacity !== undefined)
+    if (input.id && input.capacity !== undefined) {
+      await registrationService.configureActivityCapacity(input.id, input.capacity)
+    }
+    let response: unknown
+    try {
+      response = await request(input.id ? `/api/v1/activities/${input.id}` : `/api/v1/events/${eventId}/activities`, {
+        method: input.id ? "PATCH" : "POST",
+        body: JSON.stringify({
+          title: input.name, description: input.description, location: input.location,
+          starts_at: input.startsAt, ends_at: input.endsAt, price: input.price,
+          ...(!input.id ? { capacity: input.capacity } : {}),
+          ...(input.speaker ? { responsibles: [{ name: input.speaker }] } : {}),
+        }),
+      })
+    } catch (error) {
+      if (configureCapacity) {
+        throw new ServiceError(`Capacidade atualizada, mas os demais dados da atividade não foram salvos: ${error instanceof Error ? error.message : String(error)}`, "PARTIAL_UPDATE", 502)
+      }
+      throw error
+    }
+    return activityFromApi(response)
   },
 }

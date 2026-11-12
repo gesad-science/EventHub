@@ -11,15 +11,18 @@ O diagrama anexado define Traefik como API Gateway, RabbitMQ como broker assínc
 | Identity | RF01 | Login, cadastro, sessão, perfis e permissões. |
 | Catalog | RF02–RF04 | Eventos, atividades, programação e consultas públicas. |
 | Registration/Order | RF05–RF06 | Reserva, capacidade, lista de espera e cancelamento. É autoridade sobre vagas. |
-| Payment | RF07 | Inicia e acompanha pagamentos fictícios; publica mudanças de estado. |
+| Payment | RF07 | Ainda não implementado; futuramente iniciará cobranças e publicará resultados. |
 | Notification | RF08 | Mensagens decorrentes de operações. Falhas não revertem inscrição. |
 | Check-in | RF09 | Presença e prevenção de duplicidade. |
 | Certificates | RF10 | Elegibilidade, emissão e download. |
 | Reports | RF11 | Projeções e indicadores, sem bloquear operações transacionais. |
 
-Identity e Catalog já são acessados pelo frontend; os demais adapters ainda são
-simulações ou propostas de contrato. A decomposição abaixo descreve o fluxo
-pretendido, não um fluxo distribuído já implementado.
+Identity, Catalog e Registration já são acessados pelo frontend. Registration
+controla capacidade em PostgreSQL, publica outbox e recebe snapshots do Catalog.
+Catalog aplica projeções de vagas com deduplicação e revisão crescente.
+Os demais serviços não estão implementados. Abaixo está o fluxo pago futuro;
+na entrega atual as reservas pagas ficam pendentes por 15 minutos e expiram,
+sem aprovação fictícia.
 
 ## Fluxo pago
 

@@ -30,7 +30,6 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg://catalog:catalog@catalog-db:5432/catalog
-      ENABLE_LEGACY_SEATS_API: "true"
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: catalog
       RABBITMQ_PASSWORD: catalog

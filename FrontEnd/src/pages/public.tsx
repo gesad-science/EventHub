@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowRight,
   Calendar,
-  CheckCircle2,
   Clock3,
   MapPin,
   Search,
@@ -166,7 +165,7 @@ export function HomePage() {
             pagamento e certificado sem complicação.
           </p>
           <Link to="/cadastro">
-            <Button className="mt-7 bg-white text-[#276EF1] hover:bg-blue-50">
+            <Button variant="secondary" className="mt-7">
               Criar conta gratuita <ArrowRight className="size-4" />
             </Button>
           </Link>
@@ -234,9 +233,24 @@ export function EventsPage() {
 
 export function EventDetailPage() {
   const { eventId = "" } = useParams()
+  const { user } = useSession()
+  const navigate = useNavigate()
+  const cache = useQueryClient()
+  const toast = useToast()
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [eventId])
+  const registration = useMutation({
+    mutationFn: () => services.registration.create(eventId, idempotencyKey),
+    onSuccess: (result) => {
+      cache.invalidateQueries()
+      toast(result.status === "confirmed" ? "Inscrição no evento confirmada" : "Inscrição aguardando pagamento.")
+      navigate("/app/inscricoes")
+    },
+    onError: error => toast(error.message, "error"),
+  })
   const eventQuery = useQuery({
     queryKey: ["event", eventId],
     queryFn: () => services.catalog.getEvent(eventId),
+    refetchInterval: 3000,
   })
   const activitiesQuery = useQuery({
     queryKey: ["activities", eventId],
@@ -345,8 +359,7 @@ export function EventDetailPage() {
               Garanta sua participação
             </h3>
             <p className="mt-2 text-sm leading-6 text-[#6e7a90]">
-              Escolha uma atividade na programação e conclua sua inscrição em
-              poucos passos.
+              Inscreva-se no evento ou escolha uma atividade na programação.
             </p>
             <div className="my-5 h-px bg-[#e7eaf0]" />
             <div className="space-y-3 text-sm">
@@ -354,7 +367,15 @@ export function EventDetailPage() {
                 <span className="text-[#7a8699]">Modalidade</span>
                 <strong>{event.modality}</strong>
               </p>
+              <p className="flex justify-between"><span>Vagas disponíveis</span><strong>{event.available ?? "Ilimitadas"}</strong></p>
+              <p className="flex justify-between"><span>Inscrição no evento</span><strong>{money(event.price)}</strong></p>
             </div>
+            <Button className="mt-5 w-full"
+              disabled={registration.isPending || (event.available !== null && event.available <= 0) || user?.role === "organizer" || new Date(event.endDate) <= new Date()}
+              onClick={() => user ? registration.mutate() : navigate(`/login?redirect=/eventos/${eventId}`)}>
+              {registration.isPending ? "Processando…" : "Inscrever-se no evento"}
+            </Button>
+            <p className="mt-3 text-xs text-[#7a8699]">Inscrição no evento não inclui atividades. Reservas pagas aguardam o Payment e expiram em 15 minutos.</p>
             <Button
               className="mt-6 w-full"
               onClick={() =>
@@ -378,21 +399,21 @@ export function ActivityDetailPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const cache = useQueryClient()
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [activityId])
   const query = useQuery({
     queryKey: ["activity", activityId],
     queryFn: () => services.catalog.getActivity(activityId),
+    refetchInterval: 3000,
   })
   const registration = useMutation({
     mutationFn: () =>
-      services.registration.create(activityId, crypto.randomUUID()),
+      services.registration.create(activityId, idempotencyKey),
     onSuccess: (result) => {
       cache.invalidateQueries()
       toast(
         result.status === "confirmed"
           ? "Inscrição confirmada"
-          : result.status === "waitlisted"
-            ? "Você entrou na lista de espera"
-            : "Reserva criada. Conclua o pagamento.",
+          : "Reserva criada. Pagamento aguardando o serviço Payment.",
       )
       navigate(
         result.status === "pending_payment"
@@ -461,18 +482,6 @@ export function ActivityDetailPage() {
               </span>
             </div>
           </Card>
-          {activity.rules.length > 0 && <><h2 className="mt-9 font-display text-xl font-bold">
-            Regras de inscrição
-          </h2>
-          <ul className="mt-4 space-y-3">
-            {activity.rules.map((rule) => (
-              <li className="flex gap-2 text-sm text-[#5f6c82]" key={rule}>
-                <CheckCircle2 className="mt-0.5 size-4 text-emerald-500" />{" "}
-                {rule}
-              </li>
-            ))}
-          </ul>
-          </>}
         </main>
         <aside>
           <Card className="sticky top-24 p-6">
@@ -481,7 +490,7 @@ export function ActivityDetailPage() {
             </p>
             <p className="mt-1 text-xs text-[#8490a3]">
               {activity.price
-                ? "Pagamento fictício para demonstração"
+                ? "Reserva pendente até a integração do Payment"
                 : "Sem cobrança"}
             </p>
             <div className="my-5 h-px bg-[#e5e9f0]" />
@@ -503,14 +512,8 @@ export function ActivityDetailPage() {
                 }}
               />
             </div>}
-            {soldOut && activity.waitlistEnabled && (
-              <p className="mt-4 rounded-xl bg-violet-50 p-3 text-xs leading-5 text-violet-700">
-                A lista de espera está habilitada. Você será avisado se uma vaga
-                surgir.
-              </p>
-            )}
             <Button
-              disabled={registration.isPending || activity.registrationStatus !== "OPEN"}
+              disabled={registration.isPending || activity.registrationStatus !== "OPEN" || user?.role === "organizer"}
               className="mt-6 w-full"
               onClick={() =>
                 user
@@ -529,7 +532,7 @@ export function ActivityDetailPage() {
                     : "Inscrever-se gratuitamente"}
             </Button>
             <p className="mt-3 text-center text-[11px] leading-4 text-[#8a95a7]">
-              Inscrições e pagamentos são simulados neste navegador; não reservam vagas reais.
+              A inscrição nesta atividade também inscreve você no evento. Caso evento ou atividade sejam pagos, a confirmação fica pendente.
             </p>
           </Card>
         </aside>

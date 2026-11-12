@@ -1,9 +1,11 @@
 # EventHub — frontend
 
 Aplicação React/Vite para consultar e administrar eventos acadêmicos.
-O catálogo e a identidade usam os serviços reais pelo Traefik. Inscrições,
-pagamentos, notificações, check-in, certificados e relatórios continuam
-simulados por padrão; **não reservam vagas no banco nem realizam pagamentos**.
+O catálogo, a identidade e as inscrições usam serviços reais pelo Traefik.
+O Registration controla vagas em PostgreSQL e atualiza a projeção do catálogo
+pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendentes
+e expiram após 15 minutos, sem aprovação simulada. Notificações e certificados
+exibem estados vazios; check-in ainda não está disponível.
 
 ## Executar localmente
 
@@ -33,13 +35,36 @@ existentes e não exige aprovação; é uma decisão do protótipo.
 ## Criar e publicar um evento
 
 1. Entre como organizador e acesse **Eventos → Novo evento**.
-2. Preencha título, descrição, modalidade, local ou URL e período. Em eventos
+2. Preencha título, descrição, modalidade, local ou URL, período, capacidade,
+   total ocupado e preço. Em eventos
    híbridos, informe tanto o local presencial quanto a URL.
 3. Salve o rascunho e, se desejar, cadastre atividades. Rascunhos só aparecem
    na gestão da sua organização.
 4. Volte à **Gestão de eventos** e selecione **Publicar**. O evento publicado
    aparece na consulta pública do catálogo. O botão **Cancelar** o retira da
    consulta pública.
+
+## Inscrições e vagas
+
+- O participante pode se inscrever diretamente no evento, sem atividades.
+- Em **Minhas inscrições**, clique no nome do evento para abrir sua página e
+  consultar as atividades da programação.
+  O nome de uma atividade inscrita também abre sua página de detalhes.
+- Inscrever-se numa atividade também cria a inscrição no evento, na mesma
+  transação. Se não houver vaga em qualquer um dos dois, nada é criado.
+- Evento e atividade pagos exigem pagamentos separados. Uma atividade gratuita
+  de um evento pago também fica pendente até a confirmação do evento.
+- Reservas pendentes não contam como inscrições confirmadas, mas bloqueiam vagas
+  por 15 minutos para evitar overbooking.
+- Cancelar a inscrição no evento cancela suas inscrições nas atividades e
+  libera vagas. Cancelar apenas a atividade mantém a inscrição no evento.
+- O organizador pode editar capacidade e **total ocupado**. Esse total inclui
+  inscrições confirmadas e vagas externas; nunca pode ser menor que as
+  confirmadas. A capacidade deve comportar ocupação e reservas pendentes.
+- A projeção de vagas no Catalog é eventualmente consistente; a decisão final
+  pertence ao Registration. As telas consultam novamente os dados periodicamente.
+- Na edição, vagas são salvas no Registration antes dos demais dados no Catalog.
+  Uma falha parcial é informada explicitamente; não há transação entre serviços.
 
 O Vite encaminha `/auth` e `/api/v1` para `http://127.0.0.1:8080`. Para outro
 gateway, inicie o Vite com `EVENTHUB_GATEWAY_URL=http://host:porta npm run dev`.
@@ -51,16 +76,14 @@ necessário servir o build e configurar um proxy reverso equivalente. Definir
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| `VITE_DATA_SOURCE` | `mock` | Outros serviços: `mock` ou adapters HTTP experimentais `api`. Catálogo e identidade são sempre reais. |
 | `VITE_API_BASE_URL` | vazio | Base HTTP; vazio usa a mesma origem e o proxy Vite. |
 | `VITE_API_TIMEOUT` | `10000` | Timeout em milissegundos. |
 | `VITE_ENABLE_DEMO_CONTROLS` | `true` | Mostra controles das simulações. |
 | `VITE_MOCK_LATENCY` | `400` | Latência simulada em milissegundos. |
 
-O modo `api` dos demais serviços é apenas uma proposta de contrato e não
-representa uma integração concluída. As simulações persistem no navegador;
-restaurá-las não altera o catálogo. A edição de perfil não está disponível no
-Identity atual.
+Os controles demo não alteram inscrições reais. A edição de perfil não está
+disponível no Identity atual. Dados de inscrições simuladas antigas no
+localStorage não são migrados e não são mais utilizados.
 
 ## Verificação
 
@@ -69,6 +92,18 @@ npx tsc --noEmit
 npm test
 npm run build
 ```
+
+Na raiz, com o gateway acessível e o cluster ativo:
+
+```bash
+kubectl -n eventhub scale deployment/registration --replicas=3
+make smoke-registration
+```
+
+O teste cria 200 contas e eventos de teste, verifica exatamente 50 confirmações,
+cascata e expiração. Para validar a expiração sem esperar 15 minutos, antecipa
+somente o prazo da reserva criada no próprio teste via `kubectl exec`.
+Contas e eventos cancelados permanecem no banco.
 
 Consulte [integração](docs/INTEGRATION.md), [contratos](docs/API_CONTRACTS.md),
 [simulações](docs/MOCKS.md) e [teste manual do gateway](../docs/teste-manual-swagger.md).

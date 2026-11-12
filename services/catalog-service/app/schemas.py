@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Generic, TypeVar
 
 from pydantic import (
-    AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, computed_field,
+    AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator,
 )
 
 from app.utils import aware
@@ -31,9 +31,19 @@ class EventCreate(BaseModel):
     contact_email: EmailStr | None = None
     starts_at: AwareDatetime
     ends_at: AwareDatetime
+    capacity: int | None = Field(None, ge=1)
+    seats_taken: int = Field(0, ge=0)
+    price: Decimal = Field(Decimal("0"), ge=0, max_digits=10, decimal_places=2)
+
+    @model_validator(mode="after")
+    def validate_capacity(self):
+        if self.capacity is not None and self.seats_taken > self.capacity:
+            raise ValueError("seats_taken não pode exceder capacity")
+        return self
 
 
 class EventUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     title: str | None = Field(None, min_length=3, max_length=200)
     summary: str | None = Field(None, max_length=300)
     description: str | None = None
@@ -46,6 +56,7 @@ class EventUpdate(BaseModel):
     contact_email: EmailStr | None = None
     starts_at: AwareDatetime | None = None
     ends_at: AwareDatetime | None = None
+    price: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=2)
 
 
 class EventCancel(BaseModel):
@@ -74,6 +85,15 @@ class EventOut(ORM):
     cancellation_reason: str | None
     created_at: datetime
     updated_at: datetime
+    capacity: int | None
+    seats_taken: int
+    seats_reserved: int
+    price: Decimal
+
+    @computed_field
+    @property
+    def seats_available(self) -> int | None:
+        return None if self.capacity is None else self.capacity - self.seats_taken - self.seats_reserved
 
 
 class PublicEventOut(ORM):
@@ -93,6 +113,15 @@ class PublicEventOut(ORM):
     contact_email: str | None
     starts_at: datetime
     ends_at: datetime
+    capacity: int | None
+    seats_taken: int
+    seats_reserved: int
+    price: Decimal
+
+    @computed_field
+    @property
+    def seats_available(self) -> int | None:
+        return None if self.capacity is None else self.capacity - self.seats_taken - self.seats_reserved
 
 
 # ---------- Atividades ----------
@@ -128,6 +157,7 @@ class ActivityCreate(BaseModel):
 
 
 class ActivityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     title: str | None = Field(None, min_length=3, max_length=200)
     description: str | None = None
     type: ActivityType | None = None
@@ -136,7 +166,6 @@ class ActivityUpdate(BaseModel):
     location: str | None = Field(None, max_length=200)
     responsibles: list[ResponsibleIn] | None = None  # se enviado, substitui a lista
     registration_required: bool | None = None
-    capacity: int | None = Field(None, ge=1)
     registration_opens_at: AwareDatetime | None = None
     registration_closes_at: AwareDatetime | None = None
     price: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=2)
@@ -157,6 +186,8 @@ class ActivityOut(ORM):
     registration_required: bool
     capacity: int | None
     seats_taken: int
+    seats_reserved: int
+    updated_at: datetime
     registration_opens_at: datetime | None
     registration_closes_at: datetime | None
     price: Decimal
@@ -165,7 +196,7 @@ class ActivityOut(ORM):
     @computed_field
     @property
     def seats_available(self) -> int | None:
-        return None if self.capacity is None else max(self.capacity - self.seats_taken, 0)
+        return None if self.capacity is None else max(self.capacity - self.seats_taken - self.seats_reserved, 0)
 
     @computed_field
     @property
@@ -175,7 +206,7 @@ class ActivityOut(ORM):
             return "CANCELLED"
         if not self.registration_required:
             return "NOT_REQUIRED"
-        if self.capacity is not None and self.seats_taken >= self.capacity:
+        if self.capacity is not None and self.seats_taken + self.seats_reserved >= self.capacity:
             return "SOLD_OUT"
         if self.registration_opens_at and now < aware(self.registration_opens_at):
             return "NOT_OPEN_YET"
@@ -183,17 +214,6 @@ class ActivityOut(ORM):
         if now >= closes:
             return "CLOSED"
         return "OPEN"
-
-
-class SeatsChange(BaseModel):
-    quantity: int = Field(1, ge=1, le=1000)
-
-
-class SeatsOut(BaseModel):
-    activity_id: uuid.UUID
-    capacity: int | None
-    seats_taken: int
-    seats_available: int | None
 
 
 class Page(BaseModel, Generic[T]):

@@ -6,7 +6,6 @@ import type {
   Event,
   Notification,
   Payment,
-  PaymentStatus,
   Registration,
   User,
 } from "@/types/domain"
@@ -54,7 +53,9 @@ export interface CatalogService {
 }
 
 export interface RegistrationService {
-  create(activityId: string, idempotencyKey: string): Promise<Registration>
+  create(targetId: string, idempotencyKey: string): Promise<Registration>
+  configureEventSeats(eventId: string, capacity: number | null, occupied: number): Promise<void>
+  configureActivityCapacity(activityId: string, capacity: number | null): Promise<void>
   listMine(): Promise<Registration[]>
   listAll(): Promise<Registration[]>
   get(id: string): Promise<Registration>
@@ -62,10 +63,7 @@ export interface RegistrationService {
 }
 
 export interface PaymentService {
-  create(registrationId: string): Promise<Payment>
-  resolve(paymentId: string, status: PaymentStatus): Promise<Payment>
   listAll(): Promise<Payment[]>
-  getByRegistration(registrationId: string): Promise<Payment | undefined>
 }
 
 export interface NotificationService {
