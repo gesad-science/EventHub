@@ -55,11 +55,65 @@ spec:
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
+  name: catalog-service
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Path(`/api/v1/events`) || PathPrefix(`/api/v1/events/`) || Path(`/api/v1/activities`) || PathPrefix(`/api/v1/activities/`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth-organizer
+      services:
+        - name: catalog-service
+          port: 80
+    - kind: Rule
+      match: Path(`/api/v1/public`) || PathPrefix(`/api/v1/public/`) || Path(`/catalog/docs`) || Path(`/catalog/openapi.json`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: catalog-service
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: registration
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Path(`/api/v1/registrations`) || PathPrefix(`/api/v1/registrations/`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth
+      services:
+        - name: registration
+          port: 80
+    - kind: Rule
+      match: PathPrefix(`/registration/docs`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: registration
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
   name: health
 spec:
   entryPoints: [web]
   routes:
     # /health/ready do identity também testa a conexão com o banco.
+    - kind: Rule
+      match: Path(`/health/registration`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: health-live
+      services:
+        - name: registration
+          port: 80
     - kind: Rule
       match: Path(`/health/identity`)
       middlewares:
@@ -73,4 +127,11 @@ spec:
         - name: health-live
       services:
         - name: auth-verifier
+          port: 80
+    - kind: Rule
+      match: Path(`/health/catalog`)
+      middlewares:
+        - name: health-ready
+      services:
+        - name: catalog-service
           port: 80

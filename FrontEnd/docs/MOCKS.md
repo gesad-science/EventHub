@@ -1,30 +1,13 @@
-# Mocks e cenários
+# Serviços ainda não implementados
 
-## Organização
+Catálogo, identidade e inscrições são reais, sem store de inscrições no
+localStorage. Os controles demo afetam apenas os placeholders de serviços
+ausentes; restaurá-los não apaga inscrições ou eventos no servidor.
 
-- `src/mocks/seed.ts`: fixture central com 3 organizações, 10 eventos, 20 atividades, usuários, inscrições, pagamentos, notificações e certificados.
-- `src/services/mocks/index.ts`: adapter comportamental e store compartilhado.
-- `localStorage[eventhub:mock:v1]`: persistência substituível.
-- `src/services/contracts`: interfaces consumidas pela aplicação.
+Payment não aprova pagamentos no navegador. Inscrições pagas ficam pendentes
+por 15 minutos no Registration e depois expiram, liberando vagas.
 
-## Perfis
-
-- Participante: `participante@eventhub.com`
-- Organizador UECE: `organizador@eventhub.com`
-- A senha pode ser qualquer texto com seis caracteres no ambiente mock.
-
-## Cenários
-
-O seletor na sidebar aparece quando `VITE_ENABLE_DEMO_CONTROLS=true`:
-
-- operação normal;
-- Notification Service indisponível;
-- serviço HTTP temporariamente indisponível;
-- timeout;
-- restauração dos dados iniciais.
-
-Os dados incluem inscrição gratuita, reserva paga, lista de espera, pagamento pendente/aprovado, check-in e certificados em três estados. O checkout permite aprovação, processamento, recusa, expiração e erro de comunicação.
-
-## Limitações
-
-O mock executa em uma única aba/processo, não representa concorrência, filas, JWT real, webhooks assinados ou consistência eventual. Testes distribuídos pertencem aos microsserviços.
+Notificações e certificados iniciam vazios. Check-in e download de certificado
+sem backend retornam erro explícito de funcionalidade não implementada.
+Indicadores de eventos, inscrições e ocupação consultam dados reais;
+séries temporais continuam vazias.

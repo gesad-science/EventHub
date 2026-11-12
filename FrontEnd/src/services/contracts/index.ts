@@ -6,7 +6,6 @@ import type {
   Event,
   Notification,
   Payment,
-  PaymentStatus,
   Registration,
   User,
 } from "@/types/domain"
@@ -22,10 +21,15 @@ export class ServiceError extends Error {
   }
 }
 
+export type RegistrationInput = Pick<User, "name" | "email"> & { password: string } & (
+  | { role: "participant" }
+  | { role: "organizer"; organizationName: string }
+)
+
 export interface IdentityService {
   login(email: string, password: string): Promise<User>
   register(
-    input: Pick<User, "name" | "email"> & { password: string },
+    input: RegistrationInput,
   ): Promise<User>
   getMe(): Promise<User | null>
   updateMe(input: Partial<User>): Promise<User>
@@ -34,9 +38,12 @@ export interface IdentityService {
 
 export interface CatalogService {
   listEvents(query?: string): Promise<Event[]>
+  listManagedEvents(): Promise<Event[]>
   getEvent(id: string): Promise<Event>
+  getManagedEvent(id: string): Promise<Event>
   getActivity(id: string): Promise<Activity>
   listActivities(eventId: string): Promise<Activity[]>
+  listManagedActivities(eventId: string): Promise<Activity[]>
   saveEvent(input: Partial<Event> & Pick<Event, "name">): Promise<Event>
   setEventStatus(id: string, status: Event["status"]): Promise<Event>
   saveActivity(
@@ -46,7 +53,9 @@ export interface CatalogService {
 }
 
 export interface RegistrationService {
-  create(activityId: string, idempotencyKey: string): Promise<Registration>
+  create(targetId: string, idempotencyKey: string): Promise<Registration>
+  configureEventSeats(eventId: string, capacity: number | null, occupied: number): Promise<void>
+  configureActivityCapacity(activityId: string, capacity: number | null): Promise<void>
   listMine(): Promise<Registration[]>
   listAll(): Promise<Registration[]>
   get(id: string): Promise<Registration>
@@ -54,10 +63,7 @@ export interface RegistrationService {
 }
 
 export interface PaymentService {
-  create(registrationId: string): Promise<Payment>
-  resolve(paymentId: string, status: PaymentStatus): Promise<Payment>
   listAll(): Promise<Payment[]>
-  getByRegistration(registrationId: string): Promise<Payment | undefined>
 }
 
 export interface NotificationService {

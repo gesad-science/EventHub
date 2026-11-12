@@ -1,11 +1,27 @@
-# Regras de negócio
+# Regras de inscrições
 
-- **RN01 — Capacidade:** o mock decrementa vagas ao reservar e envia o usuário à lista de espera quando a atividade lotada permite. Ele não simula concorrência real; o backend deverá usar uma operação atômica.
-- **RN02 — Pagamento:** atividade paga começa em `pending_payment`. Sucesso ao criar pagamento não confirma inscrição.
-- **RN03 — Recusa/expiração:** os estados `declined` e `expired` liberam a vaga e não geram confirmação.
-- **RN04 — Cancelamento:** inscrições elegíveis mudam para `cancelled` e devolvem a vaga. A promoção automática da espera está modelada como efeito futuro do backend.
-- **RN05 — Notificações:** o cenário `notification_failure` não desfaz a operação principal.
-- **RN06 — Certificados:** somente `available` pode ser baixado; estados pendentes e não elegíveis mostram o motivo. O backend calcula conclusão e presença.
-- **RN07 — Segurança:** guards simulam papel e o adapter mock restringe organização. O backend deve validar token, propriedade e escopo em toda chamada.
+Registration é a autoridade de vagas; Catalog mantém a projeção recebida pelo
+RabbitMQ. Confirmadas ocupam vagas, pendentes reservam vagas por 15 minutos.
+Capacidade inclui ocupação e reservas para impedir overbooking.
 
-Não alegamos prevenir overbooking distribuído, validar webhooks ou garantir transações entre serviços no navegador.
+Inscrição no evento não inscreve em atividades. Inscrição em atividade cria
+também a inscrição no evento, atomicamente, se ainda não existir. Uma falha
+em qualquer capacidade reverte toda a operação.
+
+Evento e atividade têm preços independentes. Até o Payment existir, pagamentos
+não são confirmados nem simulados. A atividade fica pendente se seu pagamento
+ou o pagamento do evento for necessário. A expiração da inscrição no evento
+expira também as atividades pendentes dependentes.
+
+Cancelar a inscrição no evento cancela as atividades e libera vagas; cancelar
+uma atividade mantém o evento. Cancelar um evento pela organização cancela as
+inscrições associadas.
+
+O total ocupado configurado pelo organizador inclui confirmações e vagas
+externas. Nunca pode ser menor que as confirmações. Alterações de ocupação
+não criam inscrições fictícias para usuários.
+
+O gateway valida JWT, Registration restringe inscrição a participantes e
+consulta/cancelamento ao dono; gestão de vagas e inscritos exige a organização
+correta. Idempotency-Key deve ser reutilizada para repetir uma mesma operação,
+mas não pode ser usada para destinos diferentes.

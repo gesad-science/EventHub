@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react"
 import { services } from "@/app/config/services"
+import type { RegistrationInput } from "@/services/contracts"
 import type { User } from "@/types/domain"
 
 const queryClient = new QueryClient({
@@ -25,7 +26,7 @@ interface SessionValue {
   user: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<User>
-  register: (name: string, email: string, password: string) => Promise<User>
+  register: (input: RegistrationInput) => Promise<User>
   logout: () => Promise<void>
   refresh: () => Promise<void>
 }
@@ -43,7 +44,7 @@ function SessionProvider({ children }: { children: ReactNode }) {
     }
   }
   useEffect(() => {
-    void refresh()
+    void refresh().catch((error) => console.error("Falha ao carregar sessão", error))
   }, [])
   const value = useMemo<SessionValue>(
     () => ({
@@ -51,11 +52,13 @@ function SessionProvider({ children }: { children: ReactNode }) {
       loading,
       login: async (email, password) => {
         const next = await services.identity.login(email, password)
+        cache.clear()
         setUser(next)
         return next
       },
-      register: async (name, email, password) => {
-        const next = await services.identity.register({ name, email, password })
+      register: async (input) => {
+        const next = await services.identity.register(input)
+        cache.clear()
         setUser(next)
         return next
       },

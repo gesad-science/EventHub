@@ -107,7 +107,7 @@ export function ParticipantDashboard() {
         <Card className="p-6">
           <div className="mb-5 flex items-center justify-between">
             <h2 className="font-display text-xl font-bold">
-              Próximas atividades
+              Próximos eventos e atividades
             </h2>
             <Link
               to="/app/inscricoes"
@@ -174,7 +174,12 @@ function RegistrationRow({
 }) {
   const activity = useQuery({
     queryKey: ["activity", registration.activityId],
-    queryFn: () => services.catalog.getActivity(registration.activityId),
+    enabled: !!registration.activityId,
+    queryFn: () => services.catalog.getActivity(registration.activityId!),
+  })
+  const event = useQuery({
+    queryKey: ["event", registration.eventId],
+    queryFn: () => services.catalog.getEvent(registration.eventId),
   })
   const cache = useQueryClient()
   const toast = useToast()
@@ -193,20 +198,34 @@ function RegistrationRow({
       </span>
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-sm font-semibold">
-          {activity.data?.name || "Carregando atividade…"}
+          {registration.kind === "event" ? (
+            <Link
+              to={`/eventos/${registration.eventId}`}
+              className="text-[#276EF1] underline-offset-4 hover:underline focus-visible:underline"
+            >
+              {event.data?.name || `Evento ${registration.eventId}`}
+            </Link>
+          ) : registration.activityId ? (
+            <Link
+              to={`/atividades/${registration.activityId}`}
+              className="text-[#276EF1] underline-offset-4 hover:underline focus-visible:underline"
+            >
+              {activity.data?.name || `Atividade ${registration.activityId}`}
+            </Link>
+          ) : "Atividade indisponível"}
         </h3>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-[#788499]">
-          <MapPin className="size-3" /> {activity.data?.location}
+          <MapPin className="size-3" /> {registration.kind === "event" ? event.data?.location : activity.data?.location}
         </p>
       </div>
       <Badge status={registration.status} />
       {registration.status === "pending_payment" && (
         <Link to={`/app/pagamentos/${registration.id}`}>
-          <Button className="w-full sm:w-auto">Pagar agora</Button>
+          <Button className="w-full sm:w-auto">Ver pendência</Button>
         </Link>
       )}
       {actions &&
-        ["confirmed", "pending_payment", "waitlisted"].includes(
+        ["confirmed", "pending_payment"].includes(
           registration.status,
         ) && (
           <Button
@@ -226,6 +245,7 @@ export function RegistrationsPage() {
   const query = useQuery({
     queryKey: ["registrations", "mine"],
     queryFn: services.registration.listMine,
+    refetchInterval: 3000,
   })
   const filtered = query.data?.filter(
     (item) => !status || item.status === status,
@@ -235,7 +255,7 @@ export function RegistrationsPage() {
       <PageHeader
         eyebrow="Minha jornada"
         title="Minhas inscrições"
-        description="Consulte reservas, pagamentos, listas de espera e inscrições concluídas."
+        description="Consulte inscrições em eventos e atividades, reservas pendentes e cancelamentos."
         action={
           <Link to="/eventos">
             <Button>Explorar eventos</Button>
@@ -247,7 +267,7 @@ export function RegistrationsPage() {
           <option value="">Todos os status</option>
           <option value="confirmed">Confirmada</option>
           <option value="pending_payment">Pagamento pendente</option>
-          <option value="waitlisted">Lista de espera</option>
+          <option value="expired">Expirada</option>
           <option value="cancelled">Cancelada</option>
         </Select>
       </div>
@@ -274,143 +294,28 @@ export function RegistrationsPage() {
 
 export function CheckoutPage() {
   const { registrationId = "" } = useParams()
-  const navigate = useNavigate()
-  const toast = useToast()
-  const cache = useQueryClient()
   const registration = useQuery({
     queryKey: ["registration", registrationId],
     queryFn: () => services.registration.get(registrationId),
+    refetchInterval: 3000,
   })
-  const activity = useQuery({
-    queryKey: ["activity", registration.data?.activityId],
-    enabled: !!registration.data,
-    queryFn: () => services.catalog.getActivity(registration.data!.activityId),
-  })
-  const payment = useQuery({
-    queryKey: ["payment", registrationId],
-    queryFn: async () =>
-      (await services.payment.getByRegistration(registrationId)) ||
-      services.payment.create(registrationId),
-  })
-  const [remaining, setRemaining] = useState(15 * 60)
-  useEffect(() => {
-    const timer = setInterval(
-      () => setRemaining((value) => Math.max(0, value - 1)),
-      1000,
-    )
-    return () => clearInterval(timer)
-  }, [])
-  const resolve = useMutation({
-    mutationFn: (status: "approved" | "declined" | "expired" | "pending") =>
-      services.payment.resolve(payment.data!.id, status),
-    onSuccess: (result) => {
-      cache.invalidateQueries()
-      toast(
-        result.status === "approved"
-          ? "Pagamento aprovado. Inscrição confirmada."
-          : `Pagamento ${result.status}.`,
-      )
-      if (result.status !== "pending")
-        setTimeout(() => navigate("/app/inscricoes"), 700)
-    },
-    onError: (error) => toast(error.message, "error"),
-  })
-  if (registration.isLoading || activity.isLoading || payment.isLoading)
-    return <LoadingState />
-  if (
-    registration.error ||
-    activity.error ||
-    payment.error ||
-    !activity.data ||
-    !payment.data
-  )
-    return (
-      <ErrorState
-        error={registration.error || activity.error || payment.error}
-      />
-    )
+  if (registration.isLoading) return <LoadingState />
+  if (registration.error || !registration.data) return <ErrorState error={registration.error} />
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        eyebrow="Pagamento simulado"
-        title="Concluir reserva"
-        description="Nenhum dado real de cartão será solicitado ou armazenado."
+        eyebrow="Pagamento pendente"
+        title="Inscrição aguardando confirmação"
+        description="O serviço Payment ainda não está disponível. Não há aprovação simulada."
       />
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <Card className="p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-xl font-bold">
-              Ambiente demonstrativo
-            </h2>
-            <Badge status={payment.data.status} />
-          </div>
-          <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-800">
-            Escolha abaixo o resultado que o provedor de pagamento retornaria. A
-            inscrição só será confirmada depois do estado{" "}
-            <strong>aprovado</strong>.
-          </div>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <Button
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate("approved")}
-            >
-              <CheckCircle2 className="size-4" /> Simular aprovação
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate("pending")}
-            >
-              Em processamento
-            </Button>
-            <Button
-              variant="danger"
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate("declined")}
-            >
-              Simular recusa
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate("expired")}
-            >
-              Simular expiração
-            </Button>
-          </div>
-          <button
-            onClick={async () => {
-              await services.demo.setScenario("service_unavailable")
-              resolve.mutate("approved")
-              setTimeout(() => services.demo.setScenario("normal"), 800)
-            }}
-            className="mt-5 text-xs font-semibold text-rose-600 underline"
-          >
-            Simular erro temporário de comunicação
-          </button>
-        </Card>
-        <Card className="p-6">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#276EF1]">
-            Resumo
-          </p>
-          <h3 className="mt-3 font-semibold leading-6">{activity.data.name}</h3>
-          <p className="mt-2 text-xs text-[#7a8699]">
-            Reserva #{registrationId}
-          </p>
-          <div className="my-5 h-px bg-[#e5e9f0]" />
-          <p className="flex justify-between text-sm">
-            <span>Valor</span>
-            <strong>{money(activity.data.price)}</strong>
-          </p>
-          <p className="mt-4 flex justify-between text-sm">
-            <span>Tempo restante</span>
-            <strong className="text-amber-600">
-              {String(Math.floor(remaining / 60)).padStart(2, "0")}:
-              {String(remaining % 60).padStart(2, "0")}
-            </strong>
-          </p>
-        </Card>
-      </div>
+      <Card className="p-6">
+        <Badge status={registration.data.status} />
+        <p className="mt-4">Valor desta inscrição: {money(registration.data.price)}.</p>
+        <p className="mt-4 text-sm">A inscrição no evento e nas atividades pagas exige pagamentos separados.
+          Uma atividade gratuita também aguarda a confirmação do evento quando ele é pago.</p>
+        <p className="mt-4 text-sm">Reservas pendentes expiram após 15 minutos e liberam as vagas.</p>
+        <Link to="/app/inscricoes"><Button className="mt-5">Minhas inscrições</Button></Link>
+      </Card>
     </div>
   )
 }

@@ -170,7 +170,7 @@ export function PublicLayout() {
               <p className="text-sm leading-6 text-slate-400">
                 Arquitetura de Software · UECE
                 <br />
-                Dados e pagamentos são demonstrativos.
+                Catálogo, identidade e inscrições reais. Payment ainda não implementado.
               </p>
             </div>
           </div>
@@ -200,7 +200,7 @@ const organizerNav = [
 function DemoControls() {
   const toast = useToast()
   const query = useQueryClient()
-  if (!config.enableDemoControls || config.dataSource !== "mock") return null
+  if (!config.enableDemoControls) return null
   return (
     <div className="rounded-xl border border-white/10 bg-white/5 p-3">
       <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
@@ -312,7 +312,7 @@ export function AppLayout({ organizer = false }: { organizer?: boolean }) {
                   {user?.name}
                 </span>
                 <span className="block text-[10px] text-[#8994a7]">
-                  {organizer ? "UECE · Organizador" : user?.email}
+                  {user?.email}
                 </span>
               </span>
               <span className="grid size-9 place-items-center rounded-xl bg-[#eaf1ff] text-xs font-bold text-[#276EF1]">

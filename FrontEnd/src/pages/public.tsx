@@ -2,9 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowRight,
   Calendar,
-  CheckCircle2,
   Clock3,
-  GraduationCap,
   MapPin,
   Search,
   Sparkles,
@@ -47,19 +45,18 @@ export function EventCard({ event }: { event: Event }) {
   return (
     <Card className="group overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-[0_16px_35px_rgba(30,56,94,.12)]">
       <Link to={`/eventos/${event.id}`}>
-        <div className="relative h-44 overflow-hidden">
-          <img
+        <div className="relative h-44 overflow-hidden bg-[#1d3458]">
+          {event.cover && <img
             src={event.cover}
             alt=""
             className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-          />
+          />}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0c172b]/60 to-transparent" />
           <Badge status="published">
-            <span className="size-1.5 rounded-full bg-emerald-500" /> Inscrições
-            abertas
+            <span className="size-1.5 rounded-full bg-emerald-500" /> Publicado
           </Badge>
           <span className="absolute bottom-3 left-3 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-bold text-[#276EF1]">
-            {event.category}
+            {event.modality}
           </span>
         </div>
         <div className="p-5">
@@ -85,7 +82,7 @@ export function HomePage() {
     queryKey: ["events"],
     queryFn: () => services.catalog.listEvents(),
   })
-  const featured = eventsQuery.data?.filter((item) => item.featured).slice(0, 3)
+  const featured = eventsQuery.data?.slice(0, 3)
   return (
     <>
       <section className="relative overflow-hidden bg-[#10192c] text-white">
@@ -129,48 +126,14 @@ export function HomePage() {
               </div>
               <Button className="h-12 px-6">Encontrar eventos</Button>
             </form>
-            <div className="mt-8 flex flex-wrap gap-8 text-sm text-slate-300">
-              <span>
-                <strong className="block text-2xl text-white">10+</strong>{" "}
-                eventos ativos
-              </span>
-              <span>
-                <strong className="block text-2xl text-white">20+</strong>{" "}
-                atividades
-              </span>
-              <span>
-                <strong className="block text-2xl text-white">3</strong>{" "}
-                organizações
-              </span>
-            </div>
-          </div>
-          <div className="hidden lg:block">
-            <Card className="relative ml-auto w-[410px] overflow-hidden border-white/10 bg-white/10 p-3 backdrop-blur-xl">
-              <img
-                src="https://images.unsplash.com/photo-1672866832881-a7c570dd545d?auto=format&fit=crop&w=900&q=85"
-                alt="Palestrantes em conferência acadêmica"
-                className="h-72 w-full rounded-xl object-cover"
-              />
-              <div className="p-4 text-white">
-                <p className="text-xs font-semibold text-[#8db4ff]">
-                  EM DESTAQUE
-                </p>
-                <p className="mt-1 font-display text-xl font-bold">
-                  Congresso Cearense de Tecnologia 2026
-                </p>
-                <p className="mt-3 flex items-center gap-2 text-sm text-slate-300">
-                  <MapPin className="size-4" /> Centro de Eventos do Ceará
-                </p>
-              </div>
-            </Card>
           </div>
         </div>
       </section>
       <section className="mx-auto max-w-7xl px-5 py-20 lg:px-8">
         <PageHeader
-          eyebrow="Em destaque"
+          eyebrow="Próximos eventos"
           title="Encontros para aprender e evoluir"
-          description="Uma curadoria de eventos acadêmicos e profissionais com inscrições abertas."
+          description="Eventos publicados no catálogo."
           action={
             <Link to="/eventos">
               <Button variant="secondary">
@@ -183,43 +146,13 @@ export function HomePage() {
           <LoadingState />
         ) : eventsQuery.error ? (
           <ErrorState error={eventsQuery.error} />
-        ) : (
+        ) : featured?.length ? (
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {featured?.map((event) => (
               <EventCard event={event} key={event.id} />
             ))}
           </div>
-        )}
-      </section>
-      <section className="bg-[#eef3fd]">
-        <div className="mx-auto max-w-7xl px-5 py-18 lg:px-8">
-          <PageHeader
-            eyebrow="Explore por área"
-            title="Conhecimento para cada interesse"
-          />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              ["Tecnologia", "Código, cloud e dados", GraduationCap],
-              ["Pesquisa", "Ciência e inovação", Search],
-              ["Design", "Produtos e serviços", Sparkles],
-              ["Negócios", "Ideias que geram impacto", Users],
-            ].map(([name, text, Icon]) => (
-              <Link key={String(name)} to={`/eventos?categoria=${name}`}>
-                <Card className="flex items-center gap-4 p-5 hover:border-[#9dbbfa]">
-                  <span className="grid size-11 place-items-center rounded-xl bg-[#e7efff] text-[#276EF1]">
-                    <Icon className="size-5" />
-                  </span>
-                  <span>
-                    <strong className="block text-sm text-[#26334b]">
-                      {String(name)}
-                    </strong>
-                    <small className="text-[#7c8799]">{String(text)}</small>
-                  </span>
-                </Card>
-              </Link>
-            ))}
-          </div>
-        </div>
+        ) : <EmptyState title="Nenhum evento publicado" />}
       </section>
       <section className="mx-auto max-w-7xl px-5 py-20 lg:px-8">
         <div className="overflow-hidden rounded-3xl bg-[#276EF1] px-7 py-12 text-center text-white sm:px-16">
@@ -232,7 +165,7 @@ export function HomePage() {
             pagamento e certificado sem complicação.
           </p>
           <Link to="/cadastro">
-            <Button className="mt-7 bg-white text-[#276EF1] hover:bg-blue-50">
+            <Button variant="secondary" className="mt-7">
               Criar conta gratuita <ArrowRight className="size-4" />
             </Button>
           </Link>
@@ -245,7 +178,6 @@ export function HomePage() {
 export function EventsPage() {
   const [params] = useSearchParams()
   const [query, setQuery] = useState(params.get("q") || "")
-  const [category, setCategory] = useState(params.get("categoria") || "")
   const [modality, setModality] = useState("")
   const eventsQuery = useQuery({
     queryKey: ["events", query],
@@ -253,7 +185,6 @@ export function EventsPage() {
   })
   const filtered = eventsQuery.data?.filter(
     (event) =>
-      (!category || event.category === category) &&
       (!modality || event.modality === modality) &&
       event.status === "published",
   )
@@ -270,22 +201,11 @@ export function EventsPage() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Buscar por nome…"
         />
-        <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-          <option value="">Todas as categorias</option>
-          <option>Tecnologia</option>
-          <option>Pesquisa</option>
-          <option>Design</option>
-          <option>Negócios</option>
-        </Select>
         <Select value={modality} onChange={(e) => setModality(e.target.value)}>
           <option value="">Todas modalidades</option>
           <option>Presencial</option>
           <option>Online</option>
           <option>Híbrido</option>
-        </Select>
-        <Select>
-          <option>Mais próximos</option>
-          <option>Mais recentes</option>
         </Select>
       </Card>
       <div className="mb-5 flex items-center justify-between text-sm text-[#6f7b90]">
@@ -313,9 +233,24 @@ export function EventsPage() {
 
 export function EventDetailPage() {
   const { eventId = "" } = useParams()
+  const { user } = useSession()
+  const navigate = useNavigate()
+  const cache = useQueryClient()
+  const toast = useToast()
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [eventId])
+  const registration = useMutation({
+    mutationFn: () => services.registration.create(eventId, idempotencyKey),
+    onSuccess: (result) => {
+      cache.invalidateQueries()
+      toast(result.status === "confirmed" ? "Inscrição no evento confirmada" : "Inscrição aguardando pagamento.")
+      navigate("/app/inscricoes")
+    },
+    onError: error => toast(error.message, "error"),
+  })
   const eventQuery = useQuery({
     queryKey: ["event", eventId],
     queryFn: () => services.catalog.getEvent(eventId),
+    refetchInterval: 3000,
   })
   const activitiesQuery = useQuery({
     queryKey: ["activities", eventId],
@@ -332,14 +267,14 @@ export function EventDetailPage() {
   return (
     <>
       <section className="relative h-[390px] overflow-hidden bg-[#111b30]">
-        <img
+        {event.cover && <img
           src={event.cover}
           alt=""
           className="h-full w-full object-cover opacity-55"
-        />
+        />}
         <div className="absolute inset-0 bg-gradient-to-t from-[#0e1729] via-[#0e1729]/35 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-7xl px-5 pb-10 text-white lg:px-8">
-          <Badge>{event.category}</Badge>
+          <Badge>{event.modality}</Badge>
           <h1 className="mt-4 max-w-4xl font-display text-4xl font-extrabold tracking-[-.045em] sm:text-5xl">
             {event.name}
           </h1>
@@ -351,6 +286,9 @@ export function EventDetailPage() {
             <span className="flex items-center gap-2">
               <MapPin className="size-4" /> {event.location}
             </span>
+            {event.modality === "Híbrido" && event.onlineUrl && (
+              <span className="break-all">Online: {event.onlineUrl}</span>
+            )}
           </div>
         </div>
       </section>
@@ -367,6 +305,10 @@ export function EventDetailPage() {
           <div className="mt-5 grid gap-4">
             {activitiesQuery.isLoading ? (
               <LoadingState />
+            ) : activitiesQuery.error ? (
+              <ErrorState error={activitiesQuery.error} />
+            ) : !activitiesQuery.data?.length ? (
+              <EmptyState title="Nenhuma atividade cadastrada" />
             ) : (
               activitiesQuery.data?.map((activity) => (
                 <Link key={activity.id} to={`/atividades/${activity.id}`}>
@@ -398,7 +340,7 @@ export function EventDetailPage() {
                         {money(activity.price)}
                       </strong>
                       <span className="text-xs text-[#7d889b]">
-                        {activity.available > 0
+                        {activity.available === null ? "Capacidade ilimitada" : activity.available > 0
                           ? `${activity.available} vagas`
                           : "Lotada"}
                       </span>
@@ -412,15 +354,12 @@ export function EventDetailPage() {
         </main>
         <aside>
           <Card className="sticky top-24 p-6">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#276EF1]">
-              Inscrições abertas
-            </p>
+            <p className="text-xs font-bold uppercase tracking-widest text-[#276EF1]">Programação</p>
             <h3 className="mt-3 font-display text-xl font-bold">
               Garanta sua participação
             </h3>
             <p className="mt-2 text-sm leading-6 text-[#6e7a90]">
-              Escolha uma atividade na programação e conclua sua inscrição em
-              poucos passos.
+              Inscreva-se no evento ou escolha uma atividade na programação.
             </p>
             <div className="my-5 h-px bg-[#e7eaf0]" />
             <div className="space-y-3 text-sm">
@@ -428,11 +367,15 @@ export function EventDetailPage() {
                 <span className="text-[#7a8699]">Modalidade</span>
                 <strong>{event.modality}</strong>
               </p>
-              <p className="flex justify-between">
-                <span className="text-[#7a8699]">Organização</span>
-                <strong>UECE</strong>
-              </p>
+              <p className="flex justify-between"><span>Vagas disponíveis</span><strong>{event.available ?? "Ilimitadas"}</strong></p>
+              <p className="flex justify-between"><span>Inscrição no evento</span><strong>{money(event.price)}</strong></p>
             </div>
+            <Button className="mt-5 w-full"
+              disabled={registration.isPending || (event.available !== null && event.available <= 0) || user?.role === "organizer" || new Date(event.endDate) <= new Date()}
+              onClick={() => user ? registration.mutate() : navigate(`/login?redirect=/eventos/${eventId}`)}>
+              {registration.isPending ? "Processando…" : "Inscrever-se no evento"}
+            </Button>
+            <p className="mt-3 text-xs text-[#7a8699]">Inscrição no evento não inclui atividades. Reservas pagas aguardam o Payment e expiram em 15 minutos.</p>
             <Button
               className="mt-6 w-full"
               onClick={() =>
@@ -456,21 +399,21 @@ export function ActivityDetailPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const cache = useQueryClient()
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [activityId])
   const query = useQuery({
     queryKey: ["activity", activityId],
     queryFn: () => services.catalog.getActivity(activityId),
+    refetchInterval: 3000,
   })
   const registration = useMutation({
     mutationFn: () =>
-      services.registration.create(activityId, crypto.randomUUID()),
+      services.registration.create(activityId, idempotencyKey),
     onSuccess: (result) => {
       cache.invalidateQueries()
       toast(
         result.status === "confirmed"
           ? "Inscrição confirmada"
-          : result.status === "waitlisted"
-            ? "Você entrou na lista de espera"
-            : "Reserva criada. Conclua o pagamento.",
+          : "Reserva criada. Pagamento aguardando o serviço Payment.",
       )
       navigate(
         result.status === "pending_payment"
@@ -483,7 +426,7 @@ export function ActivityDetailPage() {
   if (query.isLoading) return <LoadingState />
   if (query.error || !query.data) return <ErrorState error={query.error} />
   const activity = query.data
-  const soldOut = activity.available <= 0
+  const soldOut = activity.available !== null && activity.available <= 0
   return (
     <div className="mx-auto max-w-6xl px-5 py-10 lg:px-8">
       <Link
@@ -535,21 +478,10 @@ export function ActivityDetailPage() {
               <Clock3 className="size-5 text-[#276EF1]" />
               <span>
                 <small className="block text-[#8390a3]">Duração</small>
-                <strong className="text-sm">2 horas</strong>
+                <strong className="text-sm">{Math.round((new Date(activity.endsAt).getTime() - new Date(activity.startsAt).getTime()) / 60000)} minutos</strong>
               </span>
             </div>
           </Card>
-          <h2 className="mt-9 font-display text-xl font-bold">
-            Regras de inscrição
-          </h2>
-          <ul className="mt-4 space-y-3">
-            {activity.rules.map((rule) => (
-              <li className="flex gap-2 text-sm text-[#5f6c82]" key={rule}>
-                <CheckCircle2 className="mt-0.5 size-4 text-emerald-500" />{" "}
-                {rule}
-              </li>
-            ))}
-          </ul>
         </main>
         <aside>
           <Card className="sticky top-24 p-6">
@@ -558,7 +490,7 @@ export function ActivityDetailPage() {
             </p>
             <p className="mt-1 text-xs text-[#8490a3]">
               {activity.price
-                ? "Pagamento fictício para demonstração"
+                ? "Reserva pendente até a integração do Payment"
                 : "Sem cobrança"}
             </p>
             <div className="my-5 h-px bg-[#e5e9f0]" />
@@ -569,25 +501,19 @@ export function ActivityDetailPage() {
               >
                 {soldOut
                   ? "Lotada"
-                  : `${activity.available} de ${activity.capacity} vagas`}
+                  : activity.capacity === null ? "Ilimitada" : `${activity.available} de ${activity.capacity} vagas`}
               </strong>
             </div>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#edf0f5]">
+            {activity.capacity !== null && activity.available !== null && <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#edf0f5]">
               <div
                 className="h-full rounded-full bg-[#276EF1]"
                 style={{
                   width: `${Math.min(100, ((activity.capacity - activity.available) / activity.capacity) * 100)}%`,
                 }}
               />
-            </div>
-            {soldOut && activity.waitlistEnabled && (
-              <p className="mt-4 rounded-xl bg-violet-50 p-3 text-xs leading-5 text-violet-700">
-                A lista de espera está habilitada. Você será avisado se uma vaga
-                surgir.
-              </p>
-            )}
+            </div>}
             <Button
-              disabled={registration.isPending}
+              disabled={registration.isPending || activity.registrationStatus !== "OPEN" || user?.role === "organizer"}
               className="mt-6 w-full"
               onClick={() =>
                 user
@@ -597,14 +523,16 @@ export function ActivityDetailPage() {
             >
               {registration.isPending
                 ? "Processando…"
+                : activity.registrationStatus !== "OPEN"
+                  ? "Inscrições indisponíveis"
                 : soldOut
-                  ? "Entrar na lista de espera"
+                  ? "Lotada"
                   : activity.price
                     ? "Reservar vaga"
                     : "Inscrever-se gratuitamente"}
             </Button>
             <p className="mt-3 text-center text-[11px] leading-4 text-[#8a95a7]">
-              A capacidade final é validada pelo serviço de inscrições.
+              A inscrição nesta atividade também inscreve você no evento. Caso evento ou atividade sejam pagos, a confirmação fica pendente.
             </p>
           </Card>
         </aside>
@@ -618,6 +546,7 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
   const navigate = useNavigate()
   const toast = useToast()
   const [loading, setLoading] = useState(false)
+  const [registrationRole, setRegistrationRole] = useState<"participant" | "organizer">("participant")
   const [params] = useSearchParams()
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -627,11 +556,14 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
       const found =
         mode === "login"
           ? await login(String(data.get("email")), String(data.get("password")))
-          : await register(
-              String(data.get("name")),
-              String(data.get("email")),
-              String(data.get("password")),
-            )
+          : await register({
+              name: String(data.get("name")),
+              email: String(data.get("email")),
+              password: String(data.get("password")),
+              ...(registrationRole === "organizer"
+                ? { role: "organizer", organizationName: String(data.get("organizationName")).trim() }
+                : { role: "participant" }),
+            })
       toast(
         mode === "login" ? "Bem-vindo de volta" : "Conta criada com sucesso",
       )
@@ -681,10 +613,26 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
           </p>
           <div className="mt-8 grid gap-4">
             {mode === "register" && (
-              <label className="grid gap-1.5 text-sm font-semibold">
-                Nome completo
-                <Input name="name" required placeholder="Seu nome" />
-              </label>
+              <>
+                <label className="grid gap-1.5 text-sm font-semibold">
+                  Nome completo
+                  <Input name="name" required placeholder="Seu nome" maxLength={120} />
+                </label>
+                <label className="grid gap-1.5 text-sm font-semibold">
+                  Tipo de conta
+                  <Select value={registrationRole} onChange={(event) => setRegistrationRole(event.target.value === "organizer" ? "organizer" : "participant")}>
+                    <option value="participant">Participante</option>
+                    <option value="organizer">Organizador</option>
+                  </Select>
+                </label>
+                {registrationRole === "organizer" && (
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    Nome da nova organização
+                    <Input name="organizationName" required maxLength={200} pattern=".*\S.*" placeholder="Sua organização" />
+                    <span className="text-xs font-normal text-[#748096]">Uma nova organização será criada para sua conta.</span>
+                  </label>
+                )}
+              </>
             )}
             <label className="grid gap-1.5 text-sm font-semibold">
               E-mail
@@ -692,9 +640,6 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
                 name="email"
                 type="email"
                 required
-                defaultValue={
-                  mode === "login" ? "participante@eventhub.com" : ""
-                }
                 placeholder="voce@exemplo.com"
               />
             </label>
@@ -704,9 +649,8 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
                 name="password"
                 type="password"
                 required
-                minLength={6}
-                defaultValue={mode === "login" ? "demo123" : ""}
-                placeholder="Mínimo de 6 caracteres"
+                minLength={8}
+                placeholder="Mínimo de 8 caracteres"
               />
             </label>
             <Button disabled={loading} className="mt-2 h-11">
@@ -721,9 +665,7 @@ function AuthCard({ mode }: { mode: "login" | "register" }) {
             <div className="mt-5 rounded-xl bg-[#f3f6fb] p-3 text-xs leading-5 text-[#657188]">
               <strong>Perfis demo</strong>
               <br />
-              participante@eventhub.com
-              <br />
-              organizador@eventhub.com · senha: qualquer valor
+              organizer@eventhub.local · senha: eventhub-demo
             </div>
           )}
           <p className="mt-6 text-center text-sm text-[#748096]">
