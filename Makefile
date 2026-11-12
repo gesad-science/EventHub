@@ -2,7 +2,7 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog test-catalog-events port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
@@ -21,9 +21,15 @@ smoke:         ## teste ponta a ponta pelo gateway
 smoke-catalog: ## testes do catálogo, autenticação e isolamento pelo gateway
 	python3 services/catalog-service/test_gateway.py
 
+smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
+	node scripts/test-organizer-registration.mjs
+
 test-catalog-events: ## verifica eventos do catálogo no RabbitMQ
 	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_events.py
 	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_outbox.py
+
+seed-catalog: ## adiciona eventos de demonstração usando o gateway
+	python3 scripts/seed-catalog.py
 
 port-forward:  ## gateway em http://localhost:8080 (útil para acessar do Windows no WSL)
 	kubectl -n $(NS) port-forward svc/traefik 8080:80

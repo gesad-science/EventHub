@@ -17,7 +17,9 @@ O diagrama anexado define Traefik como API Gateway, RabbitMQ como broker assínc
 | Certificates | RF10 | Elegibilidade, emissão e download. |
 | Reports | RF11 | Projeções e indicadores, sem bloquear operações transacionais. |
 
-As URLs e DTOs são contratos sugeridos pelo frontend e ainda precisam ser alinhados com cada equipe. O documento original do trabalho não obriga um serviço por requisito; esta decomposição segue o diagrama candidato fornecido.
+Identity e Catalog já são acessados pelo frontend; os demais adapters ainda são
+simulações ou propostas de contrato. A decomposição abaixo descreve o fluxo
+pretendido, não um fluxo distribuído já implementado.
 
 ## Fluxo pago
 

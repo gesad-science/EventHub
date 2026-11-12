@@ -27,6 +27,9 @@ export interface Event {
   category: string
   modality: "Presencial" | "Online" | "Híbrido"
   location: string
+  venue?: string
+  city?: string
+  onlineUrl?: string
   startDate: string
   endDate: string
   status: EventStatus
@@ -44,10 +47,11 @@ export interface Activity {
   startsAt: string
   endsAt: string
   price: number
-  capacity: number
-  available: number
+  capacity: number | null
+  available: number | null
   waitlistEnabled: boolean
   rules: string[]
+  registrationStatus?: string
 }
 
 export interface Registration {

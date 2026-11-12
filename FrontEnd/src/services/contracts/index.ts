@@ -22,10 +22,15 @@ export class ServiceError extends Error {
   }
 }
 
+export type RegistrationInput = Pick<User, "name" | "email"> & { password: string } & (
+  | { role: "participant" }
+  | { role: "organizer"; organizationName: string }
+)
+
 export interface IdentityService {
   login(email: string, password: string): Promise<User>
   register(
-    input: Pick<User, "name" | "email"> & { password: string },
+    input: RegistrationInput,
   ): Promise<User>
   getMe(): Promise<User | null>
   updateMe(input: Partial<User>): Promise<User>
@@ -34,9 +39,12 @@ export interface IdentityService {
 
 export interface CatalogService {
   listEvents(query?: string): Promise<Event[]>
+  listManagedEvents(): Promise<Event[]>
   getEvent(id: string): Promise<Event>
+  getManagedEvent(id: string): Promise<Event>
   getActivity(id: string): Promise<Activity>
   listActivities(eventId: string): Promise<Activity[]>
+  listManagedActivities(eventId: string): Promise<Activity[]>
   saveEvent(input: Partial<Event> & Pick<Event, "name">): Promise<Event>
   setEventStatus(id: string, status: Event["status"]): Promise<Event>
   saveActivity(

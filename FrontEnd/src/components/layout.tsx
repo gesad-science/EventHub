@@ -170,7 +170,7 @@ export function PublicLayout() {
               <p className="text-sm leading-6 text-slate-400">
                 Arquitetura de Software · UECE
                 <br />
-                Dados e pagamentos são demonstrativos.
+                Catálogo e identidade reais. Inscrições, pagamentos e relatórios são simulados.
               </p>
             </div>
           </div>
@@ -312,7 +312,7 @@ export function AppLayout({ organizer = false }: { organizer?: boolean }) {
                   {user?.name}
                 </span>
                 <span className="block text-[10px] text-[#8994a7]">
-                  {organizer ? "UECE · Organizador" : user?.email}
+                  {user?.email}
                 </span>
               </span>
               <span className="grid size-9 place-items-center rounded-xl bg-[#eaf1ff] text-xs font-bold text-[#276EF1]">

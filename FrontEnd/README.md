@@ -1,74 +1,74 @@
-# EventHub
+# EventHub — frontend
 
-Frontend demonstrável para gerenciamento de eventos acadêmicos e profissionais, desenvolvido para a disciplina de Arquitetura de Software da UECE. O projeto simula toda a jornada sem implementar backend, banco, fila ou pagamento real.
+Aplicação React/Vite para consultar e administrar eventos acadêmicos.
+O catálogo e a identidade usam os serviços reais pelo Traefik. Inscrições,
+pagamentos, notificações, check-in, certificados e relatórios continuam
+simulados por padrão; **não reservam vagas no banco nem realizam pagamentos**.
 
-## Stack
+## Executar localmente
 
-React 19, TypeScript, Vite, Tailwind CSS 4, React Router Data Mode, TanStack Query, React Hook Form/Zod disponíveis para formulários e contratos, Lucide e Recharts.
-
-## Executar
-
-```bash
-pnpm install
-cp .env.example .env.local
-pnpm dev
-```
-
-No Figma Make o servidor já é iniciado pela plataforma. Verificações:
+Na raiz do repositório:
 
 ```bash
-pnpm test
-pnpm build
-pnpm format
+make up
+make port-forward     # mantenha este comando em outro terminal
+make seed-catalog     # popula exemplos no catálogo; pode ser repetido
 ```
+
+Em outro terminal:
+
+```bash
+cd FrontEnd
+npm install           # se as dependências ainda não estiverem instaladas
+npm run dev
+```
+
+Acesse <http://localhost:8443>. Para gerir eventos, entre com
+`organizer@eventhub.local` e senha `eventhub-demo` (credenciais de demonstração).
+No cadastro público, escolha participante ou organizador. Para organizadores,
+informe o nome de uma **nova** organização: a conta poderá gerenciar apenas
+os eventos dessa organização. Esse fluxo não adiciona membros a organizações
+existentes e não exige aprovação; é uma decisão do protótipo.
+
+## Criar e publicar um evento
+
+1. Entre como organizador e acesse **Eventos → Novo evento**.
+2. Preencha título, descrição, modalidade, local ou URL e período. Em eventos
+   híbridos, informe tanto o local presencial quanto a URL.
+3. Salve o rascunho e, se desejar, cadastre atividades. Rascunhos só aparecem
+   na gestão da sua organização.
+4. Volte à **Gestão de eventos** e selecione **Publicar**. O evento publicado
+   aparece na consulta pública do catálogo. O botão **Cancelar** o retira da
+   consulta pública.
+
+O Vite encaminha `/auth` e `/api/v1` para `http://127.0.0.1:8080`. Para outro
+gateway, inicie o Vite com `EVENTHUB_GATEWAY_URL=http://host:porta npm run dev`.
+O token fica no `sessionStorage` da aba; sair remove o token. Em produção é
+necessário servir o build e configurar um proxy reverso equivalente. Definir
+`VITE_API_BASE_URL` para outra origem exige também CORS no gateway.
 
 ## Configuração
 
-| Variável | Uso |
-|---|---|
-| `VITE_DATA_SOURCE` | `mock` ou `api` |
-| `VITE_API_BASE_URL` | Origem do Traefik |
-| `VITE_API_TIMEOUT` | Timeout HTTP em ms |
-| `VITE_ENABLE_DEMO_CONTROLS` | Exibe cenários na sidebar |
-| `VITE_MOCK_LATENCY` | Latência artificial |
+| Variável | Padrão | Uso |
+|---|---|---|
+| `VITE_DATA_SOURCE` | `mock` | Outros serviços: `mock` ou adapters HTTP experimentais `api`. Catálogo e identidade são sempre reais. |
+| `VITE_API_BASE_URL` | vazio | Base HTTP; vazio usa a mesma origem e o proxy Vite. |
+| `VITE_API_TIMEOUT` | `10000` | Timeout em milissegundos. |
+| `VITE_ENABLE_DEMO_CONTROLS` | `true` | Mostra controles das simulações. |
+| `VITE_MOCK_LATENCY` | `400` | Latência simulada em milissegundos. |
 
-## Perfis de demonstração
+O modo `api` dos demais serviços é apenas uma proposta de contrato e não
+representa uma integração concluída. As simulações persistem no navegador;
+restaurá-las não altera o catálogo. A edição de perfil não está disponível no
+Identity atual.
 
-- Participante: `participante@eventhub.com`
-- Organizador: `organizador@eventhub.com`
-- Em mock, qualquer senha com seis caracteres é aceita.
+## Verificação
 
-## Arquitetura
+```bash
+npx tsc --noEmit
+npm test
+npm run build
+```
 
-`src/services/contracts` define portas; `src/services/mocks` e `src/services/http` são adapters intercambiáveis. `src/services/factory.ts` seleciona uma implementação uma única vez com configuração validada em `src/app/config/env.ts`. Componentes não importam fixtures nem usam `fetch`.
-
-O mock central persiste em `localStorage`, mantém eventos, vagas, inscrições, pagamentos e indicadores coerentes e pode ser restaurado pelos controles demo.
-
-## Estrutura
-
-- `src/app`: providers, ambiente, factory e roteamento;
-- `src/components`: design system e layouts;
-- `src/pages`: telas públicas, participante e organizador;
-- `src/services`: contratos e adapters;
-- `src/mocks`: seed reutilizável;
-- `src/types`: domínio interno;
-- `docs`: contratos, rotas, regras e integração.
-
-## Modos
-
-**Mock:** funciona sem backend, aplica regras RN01–RN07 de forma local e oferece cenários de falha.
-
-**API:** envia chamadas ao Gateway usando os mesmos contratos. Os endpoints são propostas e precisam ser alinhados.
-
-## Limitações
-
-Não há concorrência real, segurança efetiva, RabbitMQ no browser, transação distribuída, webhook ou pagamento real. Guards são UX; autorização, idempotência e capacidade atômica pertencem ao backend.
-
-## Documentação
-
-- [Rotas](docs/ROUTES.md)
-- [Contratos REST](docs/API_CONTRACTS.md)
-- [Microsserviços](docs/MICROSERVICES.md)
-- [Mocks e cenários](docs/MOCKS.md)
-- [Integração](docs/INTEGRATION.md)
-- [Regras de negócio](docs/BUSINESS_RULES.md)
+Consulte [integração](docs/INTEGRATION.md), [contratos](docs/API_CONTRACTS.md),
+[simulações](docs/MOCKS.md) e [teste manual do gateway](../docs/teste-manual-swagger.md).

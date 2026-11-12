@@ -68,6 +68,43 @@ export const authRoutes: FastifyPluginAsyncTypebox<{ pool: pg.Pool; tokens: Toke
   );
 
   app.post(
+    '/auth/register/organizer',
+    {
+      schema: {
+        tags: ['auth'],
+        summary: 'Cria um organizador e uma nova organização',
+        body: Type.Object({
+          email: Type.String({ format: 'email', maxLength: 254 }),
+          name: Type.String({ minLength: 1, maxLength: 120, pattern: '\\S' }),
+          password: Type.String({ minLength: 8, maxLength: 128 }),
+          organizationName: Type.String({ minLength: 1, maxLength: 200, pattern: '\\S' }),
+        }),
+        response: { 201: UserSchema, 400: ProblemSchema, 409: ProblemSchema },
+      },
+    },
+    async (req, reply) => {
+      const { email, name, password, organizationName } = req.body;
+      try {
+        const { rows } = await pool.query<UserRow>(
+          `WITH new_org AS (
+             INSERT INTO organizations (name) VALUES ($1) RETURNING id
+           )
+           INSERT INTO users (email, name, password_hash, roles, org_id)
+           SELECT $2, $3, $4, '{organizer}', id FROM new_org
+           RETURNING *`,
+          [organizationName.trim(), email, name.trim(), await hashPassword(password)],
+        );
+        return reply.status(201).send(toUser(rows[0]));
+      } catch (err) {
+        if ((err as { code?: string }).code === '23505') {
+          throw new HttpProblem(409, 'Conflict', 'e-mail já cadastrado');
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post(
     '/auth/login',
     {
       schema: {

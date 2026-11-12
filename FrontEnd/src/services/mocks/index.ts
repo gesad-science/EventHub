@@ -3,9 +3,10 @@ import { initialState } from "@/mocks/seed"
 import type { Services } from "@/services/contracts"
 import { ServiceError } from "@/services/contracts"
 import type { DemoScenario, PaymentStatus, User } from "@/types/domain"
+import { catalogService } from "@/services/http/catalog"
 
 type State = typeof initialState
-const STORAGE_KEY = "eventhub:mock:v1"
+const STORAGE_KEY = "eventhub:mock:v2"
 const cloneSeed = (): State => structuredClone(initialState)
 let state: State = (() => {
   try {
@@ -14,7 +15,16 @@ let state: State = (() => {
     return cloneSeed()
   }
 })()
-let currentUserId: string | null = localStorage.getItem("eventhub:user") || null
+let currentUserId: string | null = null
+export function setMockUser(value: User | null) {
+  currentUserId = value?.id ?? null
+  if (value) {
+    const index = state.users.findIndex((item) => item.id === value.id)
+    if (index >= 0) state.users[index] = value
+    else state.users.push(value)
+    persist()
+  }
+}
 let scenario: DemoScenario = "normal"
 
 const persist = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
@@ -51,6 +61,12 @@ const requireOrganizer = () => {
     throw new ServiceError("Acesso restrito a organizadores.", "FORBIDDEN", 403)
   return found
 }
+const managedActivityIds = async () => {
+  requireOrganizer()
+  const events = await catalogService.listManagedEvents()
+  const eventIds = new Set(events.map((event) => event.id))
+  return new Set(state.activities.filter((activity) => eventIds.has(activity.eventId)).map((activity) => activity.id))
+}
 const id = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
@@ -86,9 +102,11 @@ const createRegistration: Services["registration"]["create"] = async (
 ) => {
   await pause()
   const participant = requireUser()
-  const activity = state.activities.find((item) => item.id === activityId)
-  if (!activity)
-    throw new ServiceError("Atividade não encontrada.", "NOT_FOUND", 404)
+  let activity = state.activities.find((item) => item.id === activityId)
+  if (!activity) {
+    activity = await catalogService.getActivity(activityId)
+    state.activities.push(activity)
+  }
   const existing = state.registrations.find(
     (item) =>
       item.participantId === participant.id &&
@@ -96,7 +114,7 @@ const createRegistration: Services["registration"]["create"] = async (
       !["cancelled", "expired", "declined"].includes(item.status),
   )
   if (existing) return existing
-  const waitlisted = activity.available <= 0
+  const waitlisted = activity.available !== null && activity.available <= 0
   if (waitlisted && !activity.waitlistEnabled)
     throw new ServiceError(
       "Não há vagas disponíveis.",
@@ -120,7 +138,7 @@ const createRegistration: Services["registration"]["create"] = async (
         : undefined,
   } as const
   state.registrations.unshift(registration)
-  if (!waitlisted) activity.available -= 1
+  if (!waitlisted && activity.available !== null) activity.available -= 1
   addNotification(
     participant.id,
     status === "confirmed"
@@ -167,7 +185,8 @@ export const mockServices: Services = {
         id: id("user"),
         name: input.name,
         email: input.email,
-        role: "participant",
+        role: input.role,
+        ...(input.role === "organizer" ? { organizationIds: [id("org")] } : {}),
       }
       state.users.push(created)
       currentUserId = created.id
@@ -194,110 +213,7 @@ export const mockServices: Services = {
       localStorage.removeItem("eventhub:user")
     },
   },
-  catalog: {
-    /** Catalog Service · GET /api/events · envia filtros e espera eventos publicados; 503/timeout. */
-    async listEvents(query = "") {
-      await pause()
-      return state.events.filter((item) =>
-        item.name.toLowerCase().includes(query.toLowerCase()),
-      )
-    },
-    /** Catalog Service · GET /api/events/{id} · espera detalhes públicos; 404/503. */
-    async getEvent(eventId) {
-      await pause()
-      const found = state.events.find((item) => item.id === eventId)
-      if (!found)
-        throw new ServiceError("Evento não encontrado.", "NOT_FOUND", 404)
-      return found
-    },
-    /** Catalog Service · GET /api/activities/{id} · espera atividade e disponibilidade projetada; 404/503. A capacidade oficial é do Registration Service. */
-    async getActivity(activityId) {
-      await pause()
-      const found = state.activities.find((item) => item.id === activityId)
-      if (!found)
-        throw new ServiceError("Atividade não encontrada.", "NOT_FOUND", 404)
-      return found
-    },
-    /** Catalog Service · GET /api/events/{id}/activities · espera programação; 404/503. */
-    async listActivities(eventId) {
-      await pause()
-      return state.activities.filter((item) => item.eventId === eventId)
-    },
-    /** Catalog Service · POST|PUT /api/events · envia dados do evento e espera recurso salvo; 401/403/422. Backend valida organização. */
-    async saveEvent(input) {
-      await pause()
-      const organizer = requireOrganizer()
-      const existing = input.id
-        ? state.events.find((item) => item.id === input.id)
-        : undefined
-      if (
-        existing &&
-        !organizer.organizationIds?.includes(existing.organizationId)
-      )
-        throw new ServiceError("Evento de outra organização.", "FORBIDDEN", 403)
-      const saved = existing || {
-        id: id("event"),
-        organizationId: organizer.organizationIds![0],
-        status: "draft",
-        cover: state.events[0].cover,
-        description: "",
-        category: "Tecnologia",
-        modality: "Presencial",
-        location: "",
-        startDate: new Date().toISOString(),
-        endDate: new Date().toISOString(),
-        name: input.name,
-      }
-      Object.assign(saved, input)
-      if (!existing) state.events.unshift(saved)
-      persist()
-      return saved
-    },
-    /** Catalog Service · POST /api/events/{id}/publish|cancel · espera evento atualizado; 403/409/422. Eventos emitidos podem notificar participantes. */
-    async setEventStatus(eventId, status) {
-      await pause()
-      const organizer = requireOrganizer()
-      const found = state.events.find((item) => item.id === eventId)
-      if (!found)
-        throw new ServiceError("Evento não encontrado.", "NOT_FOUND", 404)
-      if (!organizer.organizationIds?.includes(found.organizationId))
-        throw new ServiceError(
-          "Sem permissão para este evento.",
-          "FORBIDDEN",
-          403,
-        )
-      found.status = status
-      persist()
-      return found
-    },
-    /** Catalog Service · POST|PUT /api/events/{id}/activities · envia programação/capacidade e espera atividade; 403/422. Registration mantém reservas. */
-    async saveActivity(eventId, input) {
-      await pause()
-      requireOrganizer()
-      const existing = input.id
-        ? state.activities.find((item) => item.id === input.id)
-        : undefined
-      const saved = existing || {
-        id: id("activity"),
-        eventId,
-        description: "",
-        speaker: "",
-        location: "",
-        startsAt: new Date().toISOString(),
-        endsAt: new Date().toISOString(),
-        price: 0,
-        capacity: 30,
-        available: 30,
-        waitlistEnabled: true,
-        rules: [],
-        name: input.name,
-      }
-      Object.assign(saved, input)
-      if (!existing) state.activities.unshift(saved)
-      persist()
-      return saved
-    },
-  },
+  catalog: catalogService,
   registration: {
     create: createRegistration,
     /** Registration Service · GET /api/registrations/me · espera inscrições do token; 401/503. */
@@ -311,8 +227,8 @@ export const mockServices: Services = {
     /** Registration Service · GET /api/events/{id}/registrations · espera registros autorizados; 401/403/503. */
     async listAll() {
       await pause()
-      requireOrganizer()
-      return state.registrations
+      const activities = await managedActivityIds()
+      return state.registrations.filter((item) => activities.has(item.activityId))
     },
     /** Registration Service · GET /api/registrations/{id} · espera registro próprio/autorizado; 401/403/404. */
     async get(registrationId) {
@@ -339,7 +255,7 @@ export const mockServices: Services = {
         const activity = state.activities.find(
           (item) => item.id === found.activityId,
         )
-        if (activity) activity.available += 1
+        if (activity?.available !== null && activity?.available !== undefined) activity.available += 1
       }
       found.status = "cancelled"
       addNotification(
@@ -396,7 +312,7 @@ export const mockServices: Services = {
         const activity = state.activities.find(
           (item) => item.id === registration.activityId,
         )
-        if (activity) activity.available += 1
+        if (activity?.available !== null && activity?.available !== undefined) activity.available += 1
       }
       addNotification(
         registration.participantId,
@@ -410,8 +326,9 @@ export const mockServices: Services = {
     /** Payment Service · GET /api/payments · espera pagamentos autorizados; 403/503. */
     async listAll() {
       await pause()
-      requireOrganizer()
-      return state.payments
+      const activities = await managedActivityIds()
+      const registrations = new Set(state.registrations.filter((item) => activities.has(item.activityId)).map((item) => item.id))
+      return state.payments.filter((item) => registrations.has(item.registrationId))
     },
     /** Payment Service · GET /api/registrations/{id}/payments · espera pagamento associado; 401/404/503. */
     async getByRegistration(registrationId) {
@@ -452,9 +369,9 @@ export const mockServices: Services = {
     /** Check-in Service · POST /api/checkins · envia registrationId e espera presença; 403/409/422. Backend impede duplicidade e valida elegibilidade. */
     async register(registrationId) {
       await pause()
-      requireOrganizer()
+      const activities = await managedActivityIds()
       const found = state.registrations.find(
-        (item) => item.id === registrationId,
+        (item) => item.id === registrationId && activities.has(item.activityId),
       )
       if (!found)
         throw new ServiceError("Inscrição não encontrada.", "NOT_FOUND", 404)
@@ -483,8 +400,8 @@ export const mockServices: Services = {
     /** Certificates Service · GET /api/certificates · espera certificados autorizados; 403/503. */
     async listAll() {
       await pause()
-      requireOrganizer()
-      return state.certificates
+      const activities = await managedActivityIds()
+      return state.certificates.filter((item) => activities.has(item.activityId))
     },
     /** Certificates Service · GET /api/certificates/{id} · espera documento elegível; 403/404/422. */
     async get(certificateId) {
@@ -506,21 +423,26 @@ export const mockServices: Services = {
     async overview() {
       await pause()
       requireOrganizer()
-      const confirmed = state.registrations.filter(
+      const events = await catalogService.listManagedEvents()
+      const eventIds = new Set(events.map((event) => event.id))
+      const activities = new Set(state.activities.filter((item) => eventIds.has(item.eventId)).map((item) => item.id))
+      const registrations = state.registrations.filter((item) => activities.has(item.activityId))
+      const registrationIds = new Set(registrations.map((item) => item.id))
+      const confirmed = registrations.filter(
         (item) => item.status === "confirmed",
       )
       const approved = state.payments.filter(
-        (item) => item.status === "approved",
+        (item) => item.status === "approved" && registrationIds.has(item.registrationId),
       )
-      const checkins = state.registrations.filter(
+      const checkins = registrations.filter(
         (item) => item.checkedIn,
       ).length
       return {
-        totalEvents: state.events.length,
-        publishedEvents: state.events.filter(
+        totalEvents: events.length,
+        publishedEvents: events.filter(
           (item) => item.status === "published",
         ).length,
-        registrations: state.registrations.length,
+        registrations: registrations.length,
         occupancyRate: 76,
         approvedPayments: approved.length,
         revenue: approved.reduce((sum, item) => sum + item.amount, 0),
@@ -549,7 +471,9 @@ export const mockServices: Services = {
       return scenario
     },
     async reset() {
+      const activeUser = user()
       state = cloneSeed()
+      if (activeUser) state.users.push(activeUser)
       scenario = "normal"
       persist()
     },

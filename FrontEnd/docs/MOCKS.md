@@ -1,30 +1,16 @@
-# Mocks e cenários
+# Simulações e cenários
 
-## Organização
+Eventos, atividades e usuários não são fornecidos por fixtures da aplicação:
+catálogo e autenticação são reais. Os demais adapters iniciam com dados vazios
+e persistem o estado em `localStorage[eventhub:mock:v2]`. Ao simular uma
+inscrição, uma cópia local da atividade é consultada no catálogo. As vagas
+reais não são reservadas nem atualizadas; a listagem pública continua
+mostrando os valores do catálogo.
 
-- `src/mocks/seed.ts`: fixture central com 3 organizações, 10 eventos, 20 atividades, usuários, inscrições, pagamentos, notificações e certificados.
-- `src/services/mocks/index.ts`: adapter comportamental e store compartilhado.
-- `localStorage[eventhub:mock:v1]`: persistência substituível.
-- `src/services/contracts`: interfaces consumidas pela aplicação.
+Os controles demo na barra lateral permitem simular indisponibilidade, timeout
+e falha de notificação, ou restaurar o estado local. A restauração preserva a
+sessão atual e não apaga eventos no servidor. Os cenários afetam apenas os
+adapters simulados, não o gateway ou o catálogo.
 
-## Perfis
-
-- Participante: `participante@eventhub.com`
-- Organizador UECE: `organizador@eventhub.com`
-- A senha pode ser qualquer texto com seis caracteres no ambiente mock.
-
-## Cenários
-
-O seletor na sidebar aparece quando `VITE_ENABLE_DEMO_CONTROLS=true`:
-
-- operação normal;
-- Notification Service indisponível;
-- serviço HTTP temporariamente indisponível;
-- timeout;
-- restauração dos dados iniciais.
-
-Os dados incluem inscrição gratuita, reserva paga, lista de espera, pagamento pendente/aprovado, check-in e certificados em três estados. O checkout permite aprovação, processamento, recusa, expiração e erro de comunicação.
-
-## Limitações
-
-O mock executa em uma única aba/processo, não representa concorrência, filas, JWT real, webhooks assinados ou consistência eventual. Testes distribuídos pertencem aos microsserviços.
+O navegador não simula concorrência distribuída, filas, webhooks ou transações
+entre serviços. Pagamentos, indicadores e gráficos são demonstrativos.

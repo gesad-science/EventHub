@@ -31,6 +31,7 @@ Outros comandos:
 | `make deploy` | reaplica os manifests (`kubectl apply -k infra/k8s`) |
 | `make smoke-catalog` | testa o catálogo e a autenticação pelo gateway |
 | `make test-catalog-events` | testa publicação, rollback e recuperação do outbox no cluster |
+| `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
 | `make dashboard` | dashboard do Traefik em http://localhost:9000/dashboard/ |
@@ -67,10 +68,17 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 ### Autenticação
 
 - `POST /auth/register` `{ email, name, password }` cria um **participant**.
+- `POST /auth/register/organizer` `{ email, name, password, organizationName }`
+  cria um **organizer** e uma nova organização atomicamente. Não permite escolher
+  organização existente nem exige aprovação neste protótipo.
 - `POST /auth/login` `{ email, password }` devolve `{ accessToken, tokenType, expiresIn }` (1 h).
 - `GET /auth/me` (protegida) devolve o usuário do token.
 - `GET /.well-known/jwks.json` publica a chave pública.
 - `GET /auth/docs` abre o OpenAPI do identity.
+
+Com o gateway acessível em `localhost:8080` (ou `GATEWAY_URL` configurada),
+`make smoke-organizer` verifica cadastro, login, gestão e isolamento entre
+organizações. O teste cria contas e um evento cancelado que permanecem no banco.
 
 Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog` (ambos testam a conexão com o banco) e `GET /health/auth-verifier`.
 
@@ -118,6 +126,8 @@ Eventos (RF02), programação (RF03) e consulta/busca (RF04), usando FastAPI, SQ
 - `GET /api/v1/public/activities/{id}`
 
 O teste `make smoke-catalog` cria um participante e um evento de teste, valida acesso público e restrições de autenticação e cancela o evento ao final; os registros permanecem no banco. Use `GATEWAY_URL` para escolher outro gateway e `CATALOG_ORGANIZER_EMAIL` / `CATALOG_ORGANIZER_PASSWORD` para alterar as credenciais de demonstração.
+
+Para popular o catálogo, mantenha `make port-forward` em outro terminal e execute `make seed-catalog`. O comando cria três eventos de demonstração publicados com uma atividade cada; os dados e eventos publicados no RabbitMQ permanecem no ambiente. Repetir o comando preserva eventos existentes com os mesmos títulos, inclusive rascunhos. Use `GATEWAY_URL`, `CATALOG_ORGANIZER_EMAIL` e `CATALOG_ORGANIZER_PASSWORD` para configurar o gateway e as credenciais.
 
 ### Regras principais
 - Evento: DRAFT → PUBLISHED → CANCELLED. Publicar exige descrição e local/URL conforme modalidade.

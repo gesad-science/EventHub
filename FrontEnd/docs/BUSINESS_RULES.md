@@ -6,6 +6,6 @@
 - **RN04 — Cancelamento:** inscrições elegíveis mudam para `cancelled` e devolvem a vaga. A promoção automática da espera está modelada como efeito futuro do backend.
 - **RN05 — Notificações:** o cenário `notification_failure` não desfaz a operação principal.
 - **RN06 — Certificados:** somente `available` pode ser baixado; estados pendentes e não elegíveis mostram o motivo. O backend calcula conclusão e presença.
-- **RN07 — Segurança:** guards simulam papel e o adapter mock restringe organização. O backend deve validar token, propriedade e escopo em toda chamada.
+- **RN07 — Segurança:** guards verificam o papel retornado pelo Identity para UX. O gateway valida o JWT e o catálogo aplica autorização por organização; as demais operações simuladas não constituem fronteira de segurança.
 
 Não alegamos prevenir overbooking distribuído, validar webhooks ou garantir transações entre serviços no navegador.

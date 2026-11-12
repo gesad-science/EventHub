@@ -1,5 +1,6 @@
 import type { Services } from "@/services/contracts"
 import { request } from "./client"
+import { catalogService } from "./catalog"
 
 // Adapters HTTP concentram os contratos propostos. Os comentários detalhados de
 // responsabilidade, payload, respostas, erros e efeitos estão nas operações
@@ -21,30 +22,7 @@ export const httpServices: Services = {
       request("/api/users/me", { method: "PUT", body: JSON.stringify(input) }),
     logout: () => request("/api/auth/logout", { method: "POST" }),
   },
-  catalog: {
-    listEvents: (query = "") =>
-      request(`/api/events?q=${encodeURIComponent(query)}`),
-    getEvent: (id) => request(`/api/events/${id}`),
-    getActivity: (id) => request(`/api/activities/${id}`),
-    listActivities: (id) => request(`/api/events/${id}/activities`),
-    saveEvent: (input) =>
-      request(input.id ? `/api/events/${input.id}` : "/api/events", {
-        method: input.id ? "PUT" : "POST",
-        body: JSON.stringify(input),
-      }),
-    setEventStatus: (id, status) =>
-      request(
-        `/api/events/${id}/${status === "published" ? "publish" : "cancel"}`,
-        { method: "POST" },
-      ),
-    saveActivity: (eventId, input) =>
-      request(
-        input.id
-          ? `/api/activities/${input.id}`
-          : `/api/events/${eventId}/activities`,
-        { method: input.id ? "PUT" : "POST", body: JSON.stringify(input) },
-      ),
-  },
+  catalog: catalogService,
   registration: {
     create: (activityId, idempotencyKey) =>
       request("/api/registrations", {
