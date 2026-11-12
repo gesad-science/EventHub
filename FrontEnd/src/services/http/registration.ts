@@ -5,7 +5,7 @@ import { request } from "./client"
 const registrationSchema = z.object({
   id: z.string(), participantId: z.string(), eventId: z.string(),
   activityId: z.string().nullable(), kind: z.enum(["event", "activity"]),
-  status: z.enum(["confirmed", "pending_payment", "cancelled", "expired", "declined"]),
+  status: z.enum(["confirmed", "pending_payment", "pending_catalog", "waitlisted", "cancelled", "expired", "declined"]),
   price: z.number(), createdAt: z.string(), expiresAt: z.string().nullable(),
   checkedIn: z.boolean(),
 }).transform(value => ({ ...value, expiresAt: value.expiresAt ?? undefined }))

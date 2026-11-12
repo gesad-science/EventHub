@@ -473,6 +473,7 @@ export function EventFormPage() {
       startDate: starts.toISOString(),
       endDate: ends.toISOString(),
       capacity, occupied, price: Number(data.get("price")),
+      waitlistEnabled: data.has("waitlistEnabled"),
     }
     save.mutate(input)
   }
@@ -514,6 +515,10 @@ export function EventFormPage() {
           <label className="grid gap-1.5 text-sm font-semibold">
             Preço da inscrição no evento
             <Input type="number" name="price" min="0" step="0.01" required defaultValue={event?.price ?? 0} />
+          </label>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" name="waitlistEnabled" defaultChecked={event?.waitlistEnabled ?? false} />
+            Habilitar lista de espera no evento
           </label>
           <label className="grid gap-1.5 text-sm font-semibold">
             Modalidade
@@ -618,6 +623,7 @@ export function ManageActivitiesPage() {
       price: Number(data.get("price")),
       capacity,
       available: capacity,
+      waitlistEnabled: data.has("waitlistEnabled"),
     })
   }
   return (
@@ -727,6 +733,10 @@ export function ManageActivitiesPage() {
               defaultValue="0"
               required
             />
+          </label>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" name="waitlistEnabled" />
+            Habilitar lista de espera na atividade
           </label>
           <Button className="sm:col-span-2" disabled={save.isPending}>
             Salvar atividade

@@ -5,7 +5,8 @@
   "scripts": {
     "build": "prisma generate && tsc",
     "start": "prisma migrate deploy && node dist/main.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "yarn build && node --test test/*.test.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

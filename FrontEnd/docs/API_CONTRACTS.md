@@ -19,7 +19,7 @@ está em `/catalog/docs`; Registration possui `/registration/docs`.
 | Catalog | `POST /api/v1/events/{id}/cancel` | Cancelar com `{ "reason": "..." }` |
 | Catalog | `GET, POST /api/v1/events/{id}/activities` | Listar e criar atividades |
 | Catalog | `PATCH /api/v1/activities/{id}` | Editar atividade |
-| Registration | `POST /api/v1/registrations` | Inscrever com `{targetId}` e `Idempotency-Key` |
+| Registration | `POST /api/v1/registrations` | Inscrever com `{targetId}` e `Idempotency-Key`; resposta 202 |
 | Registration | `GET /api/v1/registrations/me` | Inscrições do participante |
 | Registration | `GET /api/v1/registrations/managed` | Inscrições da organização |
 | Registration | `GET /api/v1/registrations/{id}` | Consulta do próprio participante |
@@ -38,10 +38,22 @@ associação a uma organização existente nem permite escolher outros papéis. 
 criação da conta e da organização é atômica.
 
 Eventos expõem `capacity`, `seats_taken`, `seats_reserved`, `seats_available`
-e `price`. A criação define capacidade, ocupação inicial e preço; após a criação,
+e `price`, além de `waitlist_enabled`. Eventos e atividades aceitam habilitação
+da lista na criação/edição. A criação define capacidade, ocupação inicial e preço; após a criação,
 capacidade e ocupação são configuradas no Registration, não por PATCH do Catalog.
 Isso também vale para a capacidade das atividades. Capacidade nula preserva
 eventos/atividades ilimitados; valores finitos devem ser inteiros positivos.
 As inscrições retornam `kind` (`event` ou `activity`), `eventId`, `activityId`
 (nulo para evento), preço e estado. Não existe endpoint público para confirmar
 pagamento: o Payment será integrado em uma entrega futura.
+
+Estados: `pending_catalog`, `pending_payment`, `waitlisted`, `confirmed`,
+`cancelled`, `expired`, `declined`. Novos pedidos gratuitos retornam
+`pending_catalog`, pagos retornam `pending_payment`, e destinos lotados com fila
+habilitada retornam `waitlisted`. Consulte novamente a inscrição para acompanhar
+a confirmação assíncrona. Cancelamento após o início retorna 409.
+
+Consultas públicas usam o schema CQRS `catalog_read`; criação/edição/publicação
+podem levar alguns instantes até aparecerem na leitura. Reservas pagas não são
+projetadas no Catalog antes da aprovação; Registration continua sendo a autoridade
+para aceitar ou recusar novos pedidos.

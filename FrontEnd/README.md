@@ -36,7 +36,7 @@ existentes e não exige aprovação; é uma decisão do protótipo.
 
 1. Entre como organizador e acesse **Eventos → Novo evento**.
 2. Preencha título, descrição, modalidade, local ou URL, período, capacidade,
-   total ocupado e preço. Em eventos
+   total ocupado, preço e habilitação da lista de espera. Em eventos
    híbridos, informe tanto o local presencial quanto a URL.
 3. Salve o rascunho e, se desejar, cadastre atividades. Rascunhos só aparecem
    na gestão da sua organização.
@@ -51,16 +51,22 @@ existentes e não exige aprovação; é uma decisão do protótipo.
   consultar as atividades da programação.
   O nome de uma atividade inscrita também abre sua página de detalhes.
 - Inscrever-se numa atividade também cria a inscrição no evento, na mesma
-  transação. Se não houver vaga em qualquer um dos dois, nada é criado.
+  transação, quando ambos têm vaga. Se não houver vaga, retorna conflito ou entra
+  na lista habilitada, sem criar o evento pai até a promoção.
+- Inscrições gratuitas ficam **Confirmando** até a confirmação pelo broker.
+  **Lista de espera** não ocupa vaga nem cobra; a promoção FIFO é automática.
 - Evento e atividade pagos exigem pagamentos separados. Uma atividade gratuita
   de um evento pago também fica pendente até a confirmação do evento.
 - Reservas pendentes não contam como inscrições confirmadas, mas bloqueiam vagas
-  por 15 minutos para evitar overbooking.
+  por 15 minutos para evitar overbooking. Antes da aprovação do pagamento,
+  essas reservas não aparecem na disponibilidade pública do Catalog.
 - Cancelar a inscrição no evento cancela suas inscrições nas atividades e
   libera vagas. Cancelar apenas a atividade mantém a inscrição no evento.
+  O participante só pode cancelar antes do início do destino.
 - O organizador pode editar capacidade e **total ocupado**. Esse total inclui
-  inscrições confirmadas e vagas externas; nunca pode ser menor que as
-  confirmadas. A capacidade deve comportar ocupação e reservas pendentes.
+  inscrições confirmadas, pedidos aguardando Catalog e vagas externas; nunca
+  pode ser menor que as inscrições autorizadas. A capacidade deve comportar
+  ocupação e reservas pendentes.
 - A projeção de vagas no Catalog é eventualmente consistente; a decisão final
   pertence ao Registration. As telas consultam novamente os dados periodicamente.
 - Na edição, vagas são salvas no Registration antes dos demais dados no Catalog.
@@ -100,8 +106,11 @@ kubectl -n eventhub scale deployment/registration --replicas=3
 make smoke-registration
 ```
 
-O teste cria 200 contas e eventos de teste, verifica exatamente 50 confirmações,
-cascata e expiração. Para validar a expiração sem esperar 15 minutos, antecipa
+O teste cria 200 contas e eventos de teste, verifica exatamente 50 confirmações
+após resposta do Catalog, FIFO, ordens e resultados de pagamento pelo RabbitMQ,
+deduplicação, reembolsos, cascata e expiração. Não implementa nem simula Payment
+no navegador. Pausa temporariamente o Catalog e restaura uma réplica; execute
+somente quando ninguém mais estiver usando o cluster. Para validar a expiração sem esperar 15 minutos, antecipa
 somente o prazo da reserva criada no próprio teste via `kubectl exec`.
 Contas e eventos cancelados permanecem no banco.
 

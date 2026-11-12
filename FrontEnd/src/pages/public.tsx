@@ -242,7 +242,10 @@ export function EventDetailPage() {
     mutationFn: () => services.registration.create(eventId, idempotencyKey),
     onSuccess: (result) => {
       cache.invalidateQueries()
-      toast(result.status === "confirmed" ? "Inscrição no evento confirmada" : "Inscrição aguardando pagamento.")
+      toast(result.status === "confirmed" ? "Inscrição no evento confirmada"
+        : result.status === "waitlisted" ? "Você entrou na lista de espera"
+        : result.status === "pending_catalog" ? "Solicitação enviada. Aguardando confirmação do catálogo."
+        : "Inscrição aguardando pagamento.")
       navigate("/app/inscricoes")
     },
     onError: error => toast(error.message, "error"),
@@ -371,9 +374,9 @@ export function EventDetailPage() {
               <p className="flex justify-between"><span>Inscrição no evento</span><strong>{money(event.price)}</strong></p>
             </div>
             <Button className="mt-5 w-full"
-              disabled={registration.isPending || (event.available !== null && event.available <= 0) || user?.role === "organizer" || new Date(event.endDate) <= new Date()}
+              disabled={registration.isPending || (event.available !== null && event.available <= 0 && !event.waitlistEnabled) || user?.role === "organizer" || new Date(event.endDate) <= new Date()}
               onClick={() => user ? registration.mutate() : navigate(`/login?redirect=/eventos/${eventId}`)}>
-              {registration.isPending ? "Processando…" : "Inscrever-se no evento"}
+              {registration.isPending ? "Processando…" : event.available === 0 && event.waitlistEnabled ? "Entrar na lista de espera" : "Inscrever-se no evento"}
             </Button>
             <p className="mt-3 text-xs text-[#7a8699]">Inscrição no evento não inclui atividades. Reservas pagas aguardam o Payment e expiram em 15 minutos.</p>
             <Button
@@ -413,6 +416,8 @@ export function ActivityDetailPage() {
       toast(
         result.status === "confirmed"
           ? "Inscrição confirmada"
+          : result.status === "waitlisted" ? "Você entrou na lista de espera"
+          : result.status === "pending_catalog" ? "Solicitação enviada. Aguardando confirmação do catálogo."
           : "Reserva criada. Pagamento aguardando o serviço Payment.",
       )
       navigate(
@@ -513,7 +518,8 @@ export function ActivityDetailPage() {
               />
             </div>}
             <Button
-              disabled={registration.isPending || activity.registrationStatus !== "OPEN" || user?.role === "organizer"}
+              disabled={registration.isPending || (activity.registrationStatus !== "OPEN" &&
+                !(activity.registrationStatus === "SOLD_OUT" && activity.waitlistEnabled)) || user?.role === "organizer"}
               className="mt-6 w-full"
               onClick={() =>
                 user
@@ -523,6 +529,7 @@ export function ActivityDetailPage() {
             >
               {registration.isPending
                 ? "Processando…"
+                : soldOut && activity.waitlistEnabled ? "Entrar na lista de espera"
                 : activity.registrationStatus !== "OPEN"
                   ? "Inscrições indisponíveis"
                 : soldOut

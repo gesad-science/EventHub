@@ -27,8 +27,8 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-function renderRegistrations(kind: "event" | "activity" = "event") {
-  listMine.mockResolvedValue([{ ...registration, kind, activityId: kind === "activity" ? "activity-1" : null }])
+function renderRegistrations(kind: "event" | "activity" = "event", status = "confirmed") {
+  listMine.mockResolvedValue([{ ...registration, kind, status, activityId: kind === "activity" ? "activity-1" : null }])
   getEvent.mockResolvedValue({ id: "event-1", name: "Congresso acadêmico", location: "Auditório" })
   getActivity.mockResolvedValue({ id: "activity-1", name: "Oficina acadêmica", location: "Sala 1" })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -48,6 +48,18 @@ function renderRegistrations(kind: "event" | "activity" = "event") {
 }
 
 describe("navegação das inscrições", () => {
+  it.each([
+    ["pending_catalog", "Confirmando"],
+    ["waitlisted", "Lista de espera"],
+  ])("mostra %s e permite cancelar sem perder a navegação", async (status, label) => {
+    cancel.mockResolvedValue({ ...registration, status: "cancelled" })
+    renderRegistrations("event", status)
+    await screen.findByRole("link", { name: "Congresso acadêmico" })
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }))
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("registration-1"))
+  })
+
   it("abre a página da atividade ao clicar no nome da inscrição", async () => {
     renderRegistrations("activity")
     const link = await screen.findByRole("link", { name: "Oficina acadêmica" })

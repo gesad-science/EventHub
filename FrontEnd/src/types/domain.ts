@@ -1,6 +1,6 @@
 export type Role = "participant" | "organizer"
 export type EventStatus = "draft" | "published" | "cancelled"
-export type RegistrationStatus = "confirmed" | "pending_payment" | "cancelled" | "expired" | "declined"
+export type RegistrationStatus = "confirmed" | "pending_payment" | "pending_catalog" | "waitlisted" | "cancelled" | "expired" | "declined"
 export type PaymentStatus = "approved" | "pending" | "declined" | "expired"
 
 export interface User {
@@ -40,6 +40,7 @@ export interface Event {
   reserved: number
   available: number | null
   price: number
+  waitlistEnabled?: boolean
 }
 
 export interface Activity {
@@ -55,6 +56,7 @@ export interface Activity {
   capacity: number | null
   available: number | null
   registrationStatus?: string
+  waitlistEnabled?: boolean
 }
 
 export interface Registration {

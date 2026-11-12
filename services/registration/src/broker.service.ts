@@ -3,6 +3,9 @@ import amqp, { ChannelModel, ConfirmChannel } from 'amqplib';
 import { z } from 'zod';
 import { RegistrationRepository } from './repository';
 import { RegistrationService } from './registration.service';
+import { ConfirmationService } from './confirmation.service';
+import { PaymentResultsService } from './payment-results.service';
+import { WaitlistService } from './waitlist.service';
 
 const envelopeSchema = z.object({
   eventId: z.uuid(), type: z.string(), occurredAt: z.iso.datetime({ offset: true }), payload: z.record(z.string(), z.unknown()),
@@ -13,6 +16,7 @@ const entitySchema = z.object({
   capacity: z.number().int().positive().nullable().optional(),
   seats_taken: z.number().int().nonnegative().optional(),
   registration_required: z.boolean().default(true),
+  waitlist_enabled: z.boolean().default(false),
   registration_opens_at: z.coerce.date().nullable().optional(),
   registration_closes_at: z.coerce.date().nullable().optional(),
   starts_at: z.coerce.date().optional(),
@@ -25,7 +29,9 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
   private worker?: Promise<void>;
   private expirationWorker?: Promise<void>;
   private connection?: ChannelModel;
-  constructor(private readonly repo: RegistrationRepository, private readonly service: RegistrationService) {}
+  constructor(private readonly repo: RegistrationRepository, private readonly service: RegistrationService,
+    private readonly confirmations: ConfirmationService, private readonly payments: PaymentResultsService,
+    private readonly waitlist: WaitlistService) {}
   onModuleInit() {
     this.worker = this.run();
     this.expirationWorker = this.runExpiration();
@@ -82,6 +88,14 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
     await this.repo.transact(async db => {
       const processed = await this.repo.claimProcessed(db, envelope.eventId);
       if (!processed) return;
+      if (['catalog.registration.accepted', 'catalog.registration.rejected'].includes(envelope.type)) {
+        await this.confirmations.consume(db, envelope.type, envelope.payload);
+        return;
+      }
+      if (['payment.confirmed', 'payment.declined'].includes(envelope.type)) {
+        await this.payments.consume(db, envelope.type, envelope.payload);
+        return;
+      }
       if (!envelope.type.startsWith('catalog.')) throw new Error('Tipo de evento ainda não suportado.');
       const kind = envelope.type.startsWith('catalog.event.') ? 'event' : 'activity';
       const entity = entitySchema.parse(envelope.payload[kind]);
@@ -103,14 +117,13 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
         closesAt: entity.registration_closes_at ?? (kind === 'activity' ? entity.starts_at ?? entity.ends_at : null),
         updatedAt: sourceUpdatedAt,
         registrationRequired: entity.registration_required,
+        startsAt: entity.starts_at, waitlistEnabled: entity.waitlist_enabled,
       }, !!current);
       if (!saved) return;
       if (entity.status === 'CANCELLED' || envelope.type.endsWith('.deleted')) {
         const rows = await this.repo.lockCatalogCancellations(db, kind, eventId, entity.id);
         for (const row of rows) await this.service.close(db, row, 'cancelled');
       }
-      const updated = await this.repo.snapshot(db, entity.id);
-      await this.service.project(db, updated);
     });
   }
   private async expire() {
@@ -125,6 +138,7 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
     while (!this.stopping) {
       try {
         await this.expire();
+        await this.repo.transact(db => this.waitlist.promote(db));
       } catch (error) {
         this.log.error('Falha no job de expiração; nova tentativa em um segundo', error);
       }

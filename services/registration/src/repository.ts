@@ -8,11 +8,13 @@ export interface Snapshot {
   occupied: number; reserved: number; version: number; status: string;
   ends_at: Date; registration_status: string; opens_at: Date | null; closes_at: Date | null;
   source_updated_at: Date;
+  starts_at: Date; waitlist_enabled: boolean;
 }
 export interface RegistrationRow {
   id: string; user_id: string; target_id: string; event_id: string;
   kind: 'event' | 'activity'; status: string; price: Prisma.Decimal;
   created_at: Date; expires_at: Date | null; checked_in: boolean;
+  request_id: string | null; payment_id: string | null; payment_accepted_at: Date | null; queue_order: bigint;
 }
 
 @Injectable()
@@ -38,7 +40,7 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
   async active(db: Transaction, user: string, target: string) {
     const rows = await db.$queryRaw<RegistrationRow[]>`
       SELECT * FROM registrations WHERE user_id = ${user}::uuid AND target_id = ${target}::uuid
-      AND status IN ('confirmed', 'pending_payment')`;
+      AND status IN ('confirmed', 'pending_payment', 'pending_catalog', 'waitlisted')`;
     return rows[0];
   }
 
@@ -56,7 +58,7 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
     const rows = await db.$queryRaw<RegistrationRow[]>`
       INSERT INTO registrations(user_id, target_id, event_id, kind, price, status, expires_at)
       VALUES (${user}::uuid, ${snapshot.id}::uuid, ${snapshot.event_id}::uuid, ${snapshot.kind},
-      ${snapshot.price}, ${status}, CASE WHEN ${status} = 'pending_payment' THEN now() + interval '15 minutes' END)
+      ${snapshot.price}, ${status}, CASE WHEN ${status} IN ('pending_payment', 'pending_catalog') THEN now() + interval '15 minutes' END)
       RETURNING *`;
     return rows[0];
   }
@@ -66,6 +68,7 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
       occurredAt: new Date().toISOString(), traceparent, payload };
     await db.$executeRaw`INSERT INTO outbox_events(event_id, type, envelope)
       VALUES (${envelope.eventId}::uuid, ${type}, ${JSON.stringify(envelope)}::jsonb)`;
+    return envelope.eventId;
   }
 
   async lockIdempotency(db: Transaction, user: string, key: string) {
@@ -95,7 +98,7 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
   }
   lockCancellations(db: Transaction, user: string, registration: RegistrationRow) {
     return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations WHERE user_id = ${user}::uuid
-      AND event_id = ${registration.event_id}::uuid AND status IN ('confirmed', 'pending_payment')
+      AND event_id = ${registration.event_id}::uuid AND status IN ('confirmed', 'pending_payment', 'pending_catalog', 'waitlisted')
       AND (${registration.kind} = 'event' OR id = ${registration.id}::uuid) ORDER BY kind, id FOR UPDATE`;
   }
   async setStatus(db: Transaction, id: string, status: string) {
@@ -103,7 +106,7 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
   }
   async confirmedCount(db: Transaction, target: string) {
     const rows = await db.$queryRaw<{ total: number }[]>`SELECT count(*)::int AS total FROM registrations
-      WHERE target_id = ${target}::uuid AND status = 'confirmed'`;
+      WHERE target_id = ${target}::uuid AND status IN ('confirmed', 'pending_catalog')`;
     return rows[0].total;
   }
   async configureSeats(db: Transaction, id: string, capacity: number | null, occupied: number) {
@@ -124,41 +127,114 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
   lockCatalogCancellations(db: Transaction, kind: string, eventId: string, targetId: string) {
     return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations
       WHERE (${kind} = 'event' AND event_id = ${eventId}::uuid OR target_id = ${targetId}::uuid)
-      AND status IN ('confirmed', 'pending_payment') ORDER BY kind, id FOR UPDATE`;
+      AND status IN ('confirmed', 'pending_payment', 'pending_catalog', 'waitlisted') ORDER BY kind, id FOR UPDATE`;
   }
   async lockExpiringEvent(db: Transaction) {
     const rows = await db.$queryRaw<{ id: string }[]>`SELECT s.id FROM snapshots s WHERE s.kind = 'event'
-      AND EXISTS (SELECT 1 FROM registrations r WHERE r.event_id = s.id AND r.status = 'pending_payment' AND r.expires_at <= now())
+      AND EXISTS (SELECT 1 FROM registrations r WHERE r.event_id = s.id AND r.status IN ('pending_payment', 'pending_catalog') AND r.expires_at <= now())
       ORDER BY s.id FOR UPDATE SKIP LOCKED LIMIT 1`;
     return rows[0];
   }
   lockExpiredRegistrations(db: Transaction, eventId: string) {
     return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations r WHERE r.event_id = ${eventId}::uuid
-      AND r.status = 'pending_payment' AND (r.expires_at <= now() OR EXISTS (
+      AND r.status IN ('pending_payment', 'pending_catalog', 'waitlisted') AND (r.expires_at <= now() OR EXISTS (
         SELECT 1 FROM registrations parent WHERE parent.event_id = r.event_id AND parent.user_id = r.user_id
-        AND parent.kind = 'event' AND parent.status = 'pending_payment' AND parent.expires_at <= now()
+        AND parent.kind = 'event' AND parent.status IN ('pending_payment', 'pending_catalog') AND parent.expires_at <= now()
       )) ORDER BY kind, id FOR UPDATE SKIP LOCKED`;
   }
   async saveCatalogSnapshot(db: Transaction, value: {
     id: string; kind: string; eventId: string; orgId: string; title: string; price: number;
     capacity: number | null; occupied: number; status: string; endsAt: Date;
     opensAt: Date | null; closesAt: Date | null; updatedAt: string; registrationRequired?: boolean;
+    startsAt?: Date; waitlistEnabled?: boolean;
   }, existing: boolean) {
     const registrationStatus = value.registrationRequired === false ? 'NOT_REQUIRED' : 'OPEN';
     if (!existing) {
       await db.$executeRaw`INSERT INTO snapshots(id, kind, event_id, org_id, title, price, capacity, occupied, status,
-        ends_at, opens_at, closes_at, source_updated_at, registration_status)
+        ends_at, opens_at, closes_at, source_updated_at, registration_status, starts_at, waitlist_enabled)
         VALUES (${value.id}::uuid, ${value.kind}, ${value.eventId}::uuid, ${value.orgId}::uuid, ${value.title},
         ${value.price}, ${value.capacity}, ${value.occupied}, ${value.status}, ${value.endsAt},
-        ${value.opensAt}, ${value.closesAt}, ${value.updatedAt}::timestamptz, ${registrationStatus})`;
+        ${value.opensAt}, ${value.closesAt}, ${value.updatedAt}::timestamptz, ${registrationStatus},
+        ${value.startsAt ?? value.endsAt}, ${value.waitlistEnabled ?? false})`;
       return 1;
     } else {
       return db.$executeRaw`UPDATE snapshots SET title = ${value.title}, price = ${value.price},
         status = ${value.status}, ends_at = ${value.endsAt}, opens_at = ${value.opensAt},
         closes_at = ${value.closesAt}, source_updated_at = ${value.updatedAt}::timestamptz,
         registration_status = ${registrationStatus},
+        starts_at = ${value.startsAt ?? value.endsAt}, waitlist_enabled = ${value.waitlistEnabled ?? false},
         version = version + 1 WHERE id = ${value.id}::uuid
         AND source_updated_at <= ${value.updatedAt}::timestamptz`;
     }
+  }
+
+  async hiddenReservations(db: Transaction, id: string) {
+    const rows = await db.$queryRaw<{ total: number }[]>`SELECT count(*)::int AS total FROM registrations
+      WHERE target_id = ${id}::uuid AND status = 'pending_payment'`;
+    return rows[0].total;
+  }
+  async requestCatalog(db: Transaction, id: string, requestId: string) {
+    await db.$executeRaw`UPDATE registrations SET status = 'pending_catalog', request_id = ${requestId}::uuid,
+      expires_at = now() + interval '15 minutes' WHERE id = ${id}::uuid`;
+  }
+  async promote(db: Transaction, id: string, status: string) {
+    await db.$executeRaw`UPDATE registrations SET status = ${status}, expires_at = now() + interval '15 minutes'
+      WHERE id = ${id}::uuid`;
+    return this.findRegistration(db, id);
+  }
+  async recoverExpired(db: Transaction, id: string, status: string, paymentId: string) {
+    const rows = await db.$queryRaw<RegistrationRow[]>`UPDATE registrations
+      SET status = ${status}, payment_id = ${paymentId}::uuid, payment_accepted_at = now(),
+        expires_at = now() + interval '15 minutes'
+      WHERE id = ${id}::uuid AND status = 'expired' AND payment_id IS NULL RETURNING *`;
+    return rows[0];
+  }
+  dependents(db: Transaction, parent: RegistrationRow) {
+    return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations WHERE event_id = ${parent.event_id}::uuid
+      AND user_id = ${parent.user_id}::uuid AND kind = 'activity' AND status = 'pending_payment'
+      ORDER BY id FOR UPDATE`;
+  }
+  async paymentResult(db: Transaction, row: RegistrationRow, paymentId: string, accepted: boolean) {
+    const inserted = await db.$executeRaw`INSERT INTO payment_results(payment_id, registration_id, outcome)
+      VALUES (${paymentId}::uuid, ${row.id}::uuid, ${accepted ? 'confirmed' : 'declined'}) ON CONFLICT DO NOTHING`;
+    if (inserted && row.status === 'pending_payment' && !row.payment_id) {
+      await db.$executeRaw`UPDATE registrations SET payment_id = ${paymentId}::uuid,
+        payment_accepted_at = CASE WHEN ${accepted} THEN now() END WHERE id = ${row.id}::uuid`;
+    }
+    return inserted;
+  }
+  async lockWaitingEvent(db: Transaction) {
+    const rows = await db.$queryRaw<{ id: string }[]>`SELECT s.id FROM snapshots s
+      WHERE s.kind = 'event' AND EXISTS (
+        SELECT 1 FROM registrations r JOIN snapshots t ON t.id = r.target_id
+        WHERE r.event_id = s.id AND r.status = 'waitlisted' AND (
+          s.status <> 'PUBLISHED' OR s.ends_at <= now()
+          OR t.status <> CASE WHEN t.kind = 'event' THEN 'PUBLISHED' ELSE 'SCHEDULED' END
+          OR t.ends_at <= now() OR (t.kind = 'activity'
+            AND (t.closes_at <= now() OR t.opens_at > now() OR t.registration_status <> 'OPEN'))
+          OR ((t.capacity IS NULL OR t.occupied + t.reserved < t.capacity)
+            AND NOT EXISTS (SELECT 1 FROM registrations older WHERE older.target_id = r.target_id
+              AND older.status = 'waitlisted' AND older.queue_order < r.queue_order)
+            AND (
+              EXISTS (SELECT 1 FROM registrations parent WHERE parent.target_id = s.id
+                AND parent.user_id = r.user_id AND parent.status IN ('confirmed', 'pending_payment', 'pending_catalog'))
+              OR ((s.capacity IS NULL OR s.occupied + s.reserved < s.capacity)
+                AND NOT EXISTS (SELECT 1 FROM registrations parent WHERE parent.target_id = s.id
+                  AND parent.user_id = r.user_id AND parent.status = 'waitlisted' AND parent.id <> r.id)
+                AND (r.kind = 'event' OR NOT EXISTS (SELECT 1 FROM registrations parent
+                  WHERE parent.target_id = s.id AND parent.status = 'waitlisted')))
+            ))
+        ))
+      ORDER BY s.id FOR UPDATE SKIP LOCKED LIMIT 1`;
+    return rows[0];
+  }
+  waiting(db: Transaction, eventId: string) {
+    return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations WHERE event_id = ${eventId}::uuid
+      AND status = 'waitlisted' ORDER BY queue_order FOR UPDATE`;
+  }
+  async hasWaiting(db: Transaction, targetId: string) {
+    const rows = await db.$queryRaw<{ present: boolean }[]>`SELECT EXISTS (
+      SELECT 1 FROM registrations WHERE target_id = ${targetId}::uuid AND status = 'waitlisted') AS present`;
+    return rows[0].present;
   }
 }

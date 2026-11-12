@@ -106,6 +106,7 @@ const statusStyles: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700",
   available: "bg-emerald-50 text-emerald-700",
   pending_payment: "bg-amber-50 text-amber-700",
+  pending_catalog: "bg-blue-50 text-blue-700",
   pending: "bg-amber-50 text-amber-700",
   draft: "bg-slate-100 text-slate-600",
   waitlisted: "bg-violet-50 text-violet-700",
@@ -117,6 +118,7 @@ const statusStyles: Record<string, string> = {
 const labels: Record<string, string> = {
   confirmed: "Confirmada",
   pending_payment: "Pagamento pendente",
+  pending_catalog: "Confirmando",
   waitlisted: "Lista de espera",
   cancelled: "Cancelada",
   expired: "Expirada",

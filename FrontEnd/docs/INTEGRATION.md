@@ -17,7 +17,18 @@ Não há aprovação nem cadastro em uma organização existente neste protótip
 Registration é real e usa PostgreSQL próprio, snapshots de eventos e atividades,
 outbox e deduplicação de eventos. O Catalog recebe `registration.seats.changed`
 e aplica somente revisões mais novas. Inscrições nunca chamam rotas internas de
-vagas no Catalog; essas rotas foram removidas.
+vagas no Catalog; essas rotas foram removidas. Gratuitas publicam
+`registration.catalog.requested` e aguardam `catalog.registration.accepted`
+correlacionado para confirmar. Pagas publicam `registration.payment.requested`
+e somente após `payment.confirmed` iniciam esse protocolo com o Catalog.
+Negação, expiração e cancelamento liberam vagas. Aprovação após expiração tenta
+recuperar a vaga respeitando FIFO; sem vaga, ou após cancelamento, solicita
+reembolso. Lista de espera FIFO e promoções são persistidas no Registration.
+
+O Catalog usa tabelas de comando e consulta distintas (`catalog_read`) no próprio
+banco, com projeção assíncrona pelos eventos CRUD. A consulta pública não lê os
+modelos de comando. Reservas de pagamento não aparecem nas vagas públicas até
+aprovação, embora já bloqueiem capacidade no Registration.
 
 Os adapters HTTP propostos e os mocks antigos de inscrição/pagamento foram
 removidos. Payment ainda não está implementado: inscrições pagas ficam pendentes

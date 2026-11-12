@@ -89,6 +89,7 @@ class Event(Base):
     seats_reserved: Mapped[int] = mapped_column(Integer, default=0)
     seats_revision: Mapped[int] = mapped_column(Integer, default=-1)
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
+    waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -127,6 +128,7 @@ class Activity(Base):
     location: Mapped[str | None] = mapped_column(String(200))
     # Regras de inscrição
     registration_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     capacity: Mapped[int | None] = mapped_column(Integer)  # None = ilimitado
     seats_taken: Mapped[int] = mapped_column(Integer, default=0)  # mantido pelo serviço de Inscrições
     seats_reserved: Mapped[int] = mapped_column(Integer, default=0)

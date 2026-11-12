@@ -7,6 +7,9 @@ import { RegistrationRepository } from './repository';
 import { RegistrationService } from './registration.service';
 import { BrokerService } from './broker.service';
 import { RegistrationController } from './controller';
+import { ConfirmationService } from './confirmation.service';
+import { PaymentResultsService } from './payment-results.service';
+import { WaitlistService } from './waitlist.service';
 
 @Catch()
 class ProblemFilter implements ExceptionFilter {
@@ -30,7 +33,7 @@ class HealthController {
 }
 @Module({
   controllers: [RegistrationController, HealthController],
-  providers: [RegistrationRepository, RegistrationService, BrokerService],
+  providers: [RegistrationRepository, RegistrationService, BrokerService, ConfirmationService, PaymentResultsService, WaitlistService],
 })
 class RegistrationModule {}
 async function main() {

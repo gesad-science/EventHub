@@ -13,6 +13,7 @@ const eventSchema = z.object({
   status: z.enum(["DRAFT", "PUBLISHED", "CANCELLED"]).optional(),
   capacity: z.number().nullable(), seats_taken: z.number(), seats_reserved: z.number(),
   seats_available: z.number().nullable(), price: z.union([z.string(), z.number()]),
+  waitlist_enabled: z.boolean().default(false),
 })
 const activitySchema = z.object({
   id: z.string(), event_id: z.string(), title: z.string(), description: z.string().nullable(),
@@ -20,6 +21,7 @@ const activitySchema = z.object({
   responsibles: z.array(z.object({ name: z.string() })), price: z.union([z.string(), z.number()]),
   capacity: z.number().nullable(), seats_available: z.number().nullable(),
   registration_status: z.string(),
+  waitlist_enabled: z.boolean().default(false),
 })
 
 function eventFromApi(value: unknown): Event {
@@ -36,6 +38,7 @@ function eventFromApi(value: unknown): Event {
     cover: event.banner_url ?? "",
     capacity: event.capacity, occupied: event.seats_taken, reserved: event.seats_reserved,
     available: event.seats_available, price: Number(event.price),
+    waitlistEnabled: event.waitlist_enabled,
   }
 }
 
@@ -48,6 +51,7 @@ function activityFromApi(value: unknown): Activity {
     startsAt: activity.starts_at, endsAt: activity.ends_at, price: Number(activity.price),
     capacity: activity.capacity, available: activity.seats_available,
     registrationStatus: activity.registration_status,
+    waitlistEnabled: activity.waitlist_enabled,
   }
 }
 
@@ -60,6 +64,7 @@ function eventBody(input: Partial<Event> & Pick<Event, "name">) {
     ...(modality === "Híbrido" ? { online_url: input.onlineUrl } : {}),
     starts_at: input.startDate, ends_at: input.endDate,
     price: input.price,
+    waitlist_enabled: input.waitlistEnabled,
     ...(!input.id ? { capacity: input.capacity, seats_taken: input.occupied ?? 0 } : {}),
   }
 }
@@ -116,6 +121,7 @@ export const catalogService: CatalogService = {
         body: JSON.stringify({
           title: input.name, description: input.description, location: input.location,
           starts_at: input.startsAt, ends_at: input.endsAt, price: input.price,
+          waitlist_enabled: input.waitlistEnabled,
           ...(!input.id ? { capacity: input.capacity } : {}),
           ...(input.speaker ? { responsibles: [{ name: input.speaker }] } : {}),
         }),

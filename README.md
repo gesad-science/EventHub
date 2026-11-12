@@ -31,9 +31,11 @@ Outros comandos:
 | `make deploy` | reaplica os manifests (`kubectl apply -k infra/k8s`) |
 | `make smoke-catalog` | testa o catálogo e a autenticação pelo gateway |
 | `make test-catalog-events` | testa publicação, rollback e recuperação do outbox no cluster |
+| `make test-catalog-cqrs` | verifica isolamento dos modelos de comandos e consultas e atualização das projeções |
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
-| `make smoke-registration` | valida 200 requisições para 50 vagas, cascata, ocupação e expiração |
-| `make test-registration-snapshots` | verifica ordenação, criação concorrente e capacidade; limpa os dados próprios do teste |
+| `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, pagamentos pelo broker, cascata e expiração |
+| `make test-registration` | testes unitários do protocolo de confirmação, pagamentos e fila |
+| `make test-registration-snapshots` | verifica snapshots, capacidade e FIFO entre destinos; limpa os dados próprios do teste |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
 | `make dashboard` | dashboard do Traefik em http://localhost:9000/dashboard/ |
@@ -42,6 +44,12 @@ Outros comandos:
 | `make db-bootstrap` | cria os bancos/usuários que faltarem (ao adicionar um serviço) |
 | `make test` | testes unitários |
 | `make down` / `make destroy` | para o cluster / apaga o cluster e os dados |
+
+Para a validação de concorrência, escale Registration para três réplicas antes
+de `make smoke-registration`. Esse teste também pausa temporariamente o Catalog
+e restaura uma réplica para verificar a recuperação pelo broker; não o execute
+enquanto outras pessoas estiverem usando o ambiente. Contas e eventos cancelados
+de teste permanecem no banco; a fila observadora é exclusiva e removida ao final.
 
 Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`, fora do git; o repositório só tem os `.example`). As credenciais do RabbitMQ estão em `infra/k8s/secrets/rabbitmq.env`.
 
@@ -62,8 +70,8 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 | Traefik | Helm chart `traefik/traefik` 42.1.2 (Traefik v3.7) | único ponto de entrada; roteia por `IngressRoute`, rate limit no login |
 | identity | TS / Fastify + `pg` + `jose` | cadastro, login, emissão do JWT RS256, JWKS público |
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
-| catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
-| registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
+| catalog-service | Python / FastAPI + SQLAlchemy | CRUD, consultas CQRS e confirmação das projeções de inscrições |
+| registration | TS / NestJS + Prisma | inscrições, capacidade, FIFO, confirmação assíncrona, pagamentos por eventos, cancelamento e expiração |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -86,11 +94,55 @@ snapshots alimentados pelos eventos do Catalog e é a autoridade de vagas.
 Inscrever-se em uma atividade inscreve também no evento atomicamente; o inverso
 não ocorre. Cancelar a inscrição no evento cancela as atividades e libera vagas.
 O Catalog recebe projeções versionadas pelo RabbitMQ (consistência eventual).
+`POST /api/v1/registrations` retorna **202**. Inscrições gratuitas começam em
+`pending_catalog`: Registration publica `registration.catalog.requested`,
+Catalog valida o destino, aplica a projeção e responde com
+`catalog.registration.accepted` ou `catalog.registration.rejected`. Somente
+a resposta aceita e correlacionada confirma a inscrição. Atividades aguardam
+a confirmação do evento pai. Repetir uma chave idempotente retorna o estado atual.
 
 Pagamentos de evento e atividade são separados; o Payment ainda não existe,
 portanto inscrições pagas ficam pendentes e expiram em 15 minutos. Reservas
-pendentes bloqueiam vagas, mas não entram na contagem de ocupação confirmada.
-Organizadores podem definir o total ocupado, nunca inferior às confirmações.
+pendentes bloqueiam vagas **somente no Registration**: antes da aprovação,
+nenhum pedido da inscrição paga é enviado ao Catalog. A disponibilidade pública
+pode, portanto, mostrar vagas já reservadas; não garante aceitação de uma inscrição.
+Organizadores podem definir o total ocupado, nunca inferior às confirmações
+ou aos pedidos já autorizados em `pending_catalog`.
+
+Eventos e atividades aceitam `waitlist_enabled` (padrão `false`). Sem vaga,
+destinos habilitados recebem inscrições `waitlisted`, sem reserva nem cobrança.
+A fila FIFO é persistida por destino. Ao liberar vaga, um worker com
+`FOR UPDATE SKIP LOCKED` promove automaticamente o primeiro elegível, sem
+permitir ultrapassagem no mesmo destino. A promoção paga inicia a cobrança
+somente então. Uma atividade em espera não cria inscrição no evento até a promoção.
+Cancelamento pelo participante é permitido antes do início do destino;
+cancelamento do evento pela organização sempre cancela as inscrições associadas.
+
+### Contrato assíncrono de pagamentos e confirmação
+
+Não há chamada HTTP Registration → Payment nesta implementação. As ordens ficam
+em `q.payment` até um futuro consumidor processá-las; não há endpoint de aprovação
+fictícia. Os testes publicam resultados diretamente no broker, sem implementar Payment.
+
+Todos os eventos usam `{eventId, type, version: 1, occurredAt, traceparent, payload}`:
+
+| Routing key | Payload |
+|---|---|
+| `registration.payment.requested` | `registrationId`, `participantId`, `eventId`, `targetId`, `amount`, `currency: "BRL"`, `expiresAt` |
+| `payment.confirmed` / `payment.declined` | `registrationId`, `paymentId` (UUID), `amount` (igual ao preço capturado), `currency: "BRL"` |
+| `registration.catalog.requested` | `registrationId`, `participantId`, `targetId`, `kind`, `eventId`, `capacity`, `occupied`, `reserved`, `revision` |
+| `catalog.registration.accepted` / `.rejected` | `registrationId`, `requestId` (eventId do pedido), `reason` |
+| `registration.refund_requested` | `registrationId`, `paymentId`, `reason` |
+
+A aprovação transfere a reserva para `pending_catalog`; não confirma diretamente.
+A negação libera vagas e encerra dependentes. Reservas e pedidos ao Catalog expiram
+em 15 minutos. Pagamento aprovado após expiração tenta recuperar a vaga
+atomicamente, respeitando a fila, as regras atuais e a inscrição no evento pai;
+se conseguir, aguarda novamente a confirmação do Catalog. Sem vaga, com outra
+inscrição ativa ou destino indisponível, solicita reembolso. Inscrições canceladas
+não são reativadas. Pagamentos adicionais e cancelamentos de inscrições já pagas
+também solicitam reembolso.
+Consumidores deduplicam `eventId`; resultados de pagamento deduplicam `paymentId`.
 
 As APIs internas antigas de reserva/liberação no Catalog foram removidas,
 assim como os mocks de inscrições e o checkout com aprovação fictícia.
@@ -133,6 +185,13 @@ Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o n
 
 Eventos (RF02), programação (RF03) e consulta/busca (RF04), usando FastAPI, SQLAlchemy e o banco `catalog` no PostgreSQL compartilhado. O serviço é incluído em `make up`. A documentação OpenAPI fica em `/catalog/docs` pelo gateway.
 
+CQRS separa as tabelas de comandos (`public`) das tabelas de consulta
+(`catalog_read`, no mesmo banco). Rotas públicas consultam apenas o modelo de
+leitura; CRUD autenticado usa o modelo de comandos. Eventos CRUD publicados pelo
+outbox atualizam a leitura pelo RabbitMQ; projeções de vagas também a atualizam.
+No startup é feito backfill. Após criar, publicar ou editar, aguarde a convergência
+antes de consultar a visão pública.
+
 **Organizador ou staff** (JWT validado pelo auth-verifier; o Traefik injeta `X-Org-Id` e o serviço verifica a organização do evento):
 - `POST /api/v1/events` · `GET /api/v1/events` · `GET|PATCH /api/v1/events/{id}`
 - `POST /api/v1/events/{id}/publish` · `POST /api/v1/events/{id}/cancel`
@@ -172,7 +231,10 @@ O teste `make test-catalog-events` cria recursos de teste, escuta uma fila tempo
 
 ### Limitações e testes legados
 
-O catálogo ainda não consome a projeção de vagas do Registration. As antigas rotas de reserva de vagas estão desativadas por padrão e nunca são expostas pelo gateway: o controle de capacidade definitivo pertence ao Registration. Não use essas rotas para integrar os serviços.
+O Catalog consome projeções de vagas e pedidos de inscrição do Registration,
+atualiza o modelo CQRS e responde pelo broker. As antigas rotas de
+reserva/liberação foram removidas: o controle de capacidade pertence exclusivamente
+ao Registration.
 
 O schema é criado no primeiro boot com `create_all`; ainda não há migrações. O deployment usa uma réplica e estratégia `Recreate` para evitar inicializações concorrentes do schema; não aumente as réplicas antes de introduzir migrações.
 

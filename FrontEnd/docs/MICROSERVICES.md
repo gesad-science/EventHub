@@ -19,7 +19,9 @@ O diagrama anexado define Traefik como API Gateway, RabbitMQ como broker assínc
 
 Identity, Catalog e Registration já são acessados pelo frontend. Registration
 controla capacidade em PostgreSQL, publica outbox e recebe snapshots do Catalog.
-Catalog aplica projeções de vagas com deduplicação e revisão crescente.
+Catalog aplica projeções de vagas com deduplicação e revisão crescente e separa
+comandos e consultas em tabelas CQRS. Inscrições gratuitas só confirmam após
+resposta do Catalog. Lista de espera FIFO e promoção automática são persistidas.
 Os demais serviços não estão implementados. Abaixo está o fluxo pago futuro;
 na entrega atual as reservas pagas ficam pendentes por 15 minutos e expiram,
 sem aprovação fictícia.
@@ -28,11 +30,19 @@ sem aprovação fictícia.
 
 1. Frontend consulta Catalog via Gateway.
 2. Registration cria reserva pendente com chave idempotente.
-3. Payment cria o pagamento e retorna estado pendente.
-4. O provedor simulado altera o estado do pagamento.
-5. No backend real, Payment publica evento no RabbitMQ.
-6. Registration confirma ou libera a reserva.
-7. Notification comunica o resultado de forma desacoplada.
-8. Reports atualiza sua projeção de modo eventual.
+3. Registration publica `registration.payment.requested` no RabbitMQ.
+4. O futuro Payment consome a ordem e integra o provedor.
+5. Payment publica `payment.confirmed` ou `payment.declined`.
+6. Na aprovação, Registration publica `registration.catalog.requested`.
+7. Catalog valida o destino, atualiza sua projeção e responde pelo broker.
+8. Registration confirma somente após `catalog.registration.accepted`
+   correlacionado; na negação/expiração libera a reserva.
+9. Notification comunica o resultado de forma desacoplada.
+10. Reports atualiza sua projeção de modo eventual.
+
+Não há chamada HTTP entre Registration e Payment neste contrato. Pagamento
+antes da aprovação não modifica a projeção do Catalog. Resultado aprovado após
+expiração tenta recuperar a vaga respeitando a fila; sem vaga, após cancelamento
+ou para pagamento adicional, solicita reembolso.
 
 Atomicidade de capacidade, concorrência, Saga/compensação, Outbox, autenticação JWT, rastreamento e consistência distribuída pertencem ao backend.

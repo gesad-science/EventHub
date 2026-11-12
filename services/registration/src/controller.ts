@@ -25,6 +25,7 @@ function actor(headers: Record<string, string | undefined>): Actor {
 export class RegistrationController {
   constructor(private readonly service: RegistrationService) {}
   @Post()
+  @HttpCode(202)
   @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Chave única desta operação (até 128 caracteres).' })
   create(@Headers() headers: Record<string, string | undefined>, @Body() body: CreateRegistration) {
     const key = headers['idempotency-key'];

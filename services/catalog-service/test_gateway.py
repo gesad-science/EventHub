@@ -6,6 +6,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import uuid
+import time
 from datetime import datetime, timedelta, timezone
 
 
@@ -43,6 +44,16 @@ def check(response, expected, description):
         raise AssertionError(f"{description}: esperado HTTP {expected}, recebido {status}: {body}")
     print(f"ok   {description} ({status})")
     return body
+
+
+def projected(base, path, expected):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        result = request(base, "GET", path)
+        if result[0] == expected:
+            return result
+        time.sleep(0.25)
+    raise AssertionError(f"Projeção não convergiu: {path}: {result}")
 
 
 def check_validation_problem(base, token):
@@ -129,7 +140,7 @@ def main():
     }, token=organizer), 201, "criação de atividade")
     check(request(base, "POST", f"/api/v1/events/{event_id}/publish", token=organizer),
           200, "publicação do evento")
-    check(request(base, "GET", f"/api/v1/public/events/{event_id}"), 200, "evento público")
+    check(projected(base, f"/api/v1/public/events/{event_id}", 200), 200, "evento público")
     schedule = check(request(base, "GET", f"/api/v1/public/events/{event_id}/activities"),
                      200, "programação pública")
     if not any(item["id"] == activity["id"] for item in schedule):
@@ -137,7 +148,7 @@ def main():
     check(request(base, "POST", f"/api/v1/events/{event_id}/cancel",
                   {"reason": "Fim do teste de integração"}, token=organizer),
           200, "cancelamento do evento de teste")
-    check(request(base, "GET", f"/api/v1/public/events/{event_id}"), 404, "evento cancelado não é público")
+    check(projected(base, f"/api/v1/public/events/{event_id}", 404), 404, "evento cancelado não é público")
 
 
 if __name__ == "__main__":

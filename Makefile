@@ -2,7 +2,7 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration test-registration-snapshots test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
@@ -24,11 +24,17 @@ smoke-catalog: ## testes do catálogo, autenticação e isolamento pelo gateway
 smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
 	node scripts/test-organizer-registration.mjs
 
-smoke-registration: ## 200 inscrições para 50 vagas, cascata, capacidade e expiração
+smoke-registration: ## 200/50 vagas, confirmação pelo broker, FIFO, pagamentos e cascata
 	node scripts/test-registrations.mjs
+
+test-registration: ## testes unitários de confirmação, pagamento e FIFO
+	cd services/registration && corepack yarn test
 
 test-registration-snapshots: ## proteção contra snapshots antigos sem deixar dados de teste
 	kubectl -n $(NS) exec -i deploy/registration -- node - < services/registration/test-snapshots.cjs
+
+test-catalog-cqrs: ## isolamento entre modelos de comandos e consultas, sem dados persistentes
+	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_cqrs.py
 
 test-catalog-events: ## verifica eventos do catálogo no RabbitMQ
 	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_events.py

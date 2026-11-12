@@ -225,7 +225,7 @@ function RegistrationRow({
         </Link>
       )}
       {actions &&
-        ["confirmed", "pending_payment"].includes(
+        ["confirmed", "pending_payment", "pending_catalog", "waitlisted"].includes(
           registration.status,
         ) && (
           <Button
@@ -267,6 +267,8 @@ export function RegistrationsPage() {
           <option value="">Todos os status</option>
           <option value="confirmed">Confirmada</option>
           <option value="pending_payment">Pagamento pendente</option>
+          <option value="pending_catalog">Confirmando</option>
+          <option value="waitlisted">Lista de espera</option>
           <option value="expired">Expirada</option>
           <option value="cancelled">Cancelada</option>
         </Select>
