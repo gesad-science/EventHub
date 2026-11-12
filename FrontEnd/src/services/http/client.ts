@@ -5,19 +5,31 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), config.apiTimeout)
   try {
+    const headers = new Headers(init?.headers)
+    if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json")
+    const token = sessionStorage.getItem("eventhub:access-token")
+    if (token) headers.set("Authorization", `Bearer ${token}`)
     const response = await fetch(`${config.apiBaseUrl}${path}`, {
       ...init,
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...init?.headers },
-      credentials: "include",
+      headers,
     })
-    if (!response.ok)
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null) as { detail?: unknown; errors?: unknown } | null
+      const errors = Array.isArray(problem?.errors)
+        ? problem.errors.flatMap((item: unknown) =>
+            typeof item === "string" ? [item] :
+            item && typeof item === "object" && "msg" in item && typeof item.msg === "string" ? [item.msg] : [],
+          )
+        : []
+      const detail = typeof problem?.detail === "string" ? problem.detail : `A integração retornou HTTP ${response.status}.`
       throw new ServiceError(
-        "A integração retornou um erro.",
+        errors.length ? `${detail}: ${errors.join("; ")}` : detail,
         `HTTP_${response.status}`,
         response.status,
         response.status >= 500,
       )
+    }
     return response.status === 204 ? undefined as T : response.json()
   } catch (error) {
     if (error instanceof ServiceError) throw error

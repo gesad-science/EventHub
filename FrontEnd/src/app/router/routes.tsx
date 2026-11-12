@@ -82,7 +82,7 @@ export const router = createBrowserRouter(
           Component: () => <RequireAuth role="organizer" />,
           children: [
             {
-              Component: AppLayout,
+              Component: () => <AppLayout organizer />,
               children: [
                 { path: "organizador", Component: OrganizerDashboard },
                 { path: "organizador/eventos", Component: ManageEventsPage },

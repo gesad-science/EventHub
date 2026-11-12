@@ -5,7 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 profile="${MINIKUBE_PROFILE:-eventhub}"
 
 services=("$@")
-[[ ${#services[@]} -eq 0 ]] && services=(identity auth-verifier payment fake-provider)
+[[ ${#services[@]} -eq 0 ]] && services=(identity auth-verifier catalog-service registration payment fake-provider)
 
 for svc in "${services[@]}"; do
   echo "==> build eventhub/$svc:dev"

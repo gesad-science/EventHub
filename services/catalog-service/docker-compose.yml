@@ -1,0 +1,45 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    volumes:
+      - ../../infra/k8s/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ../../infra/k8s/rabbitmq/topology.json:/etc/rabbitmq/definitions/topology.json:ro
+      - ./rabbitmq-users.dev.json:/etc/rabbitmq/definitions/users.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+  catalog-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog
+      POSTGRES_DB: catalog
+    ports:
+      - "5433:5432"
+    volumes:
+      - catalog_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog -d catalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  catalog-api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://catalog:catalog@catalog-db:5432/catalog
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: catalog
+      RABBITMQ_PASSWORD: catalog
+    ports:
+      - "8000:8000"
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  catalog_pgdata:

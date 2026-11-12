@@ -17,7 +17,7 @@ Todas as rotas protegidas redirecionam usuários não autenticados para `/login?
 | `/app/certificados` | Certificados e elegibilidade | Participante | Certificates |
 | `/app/certificados/:certificateId` | Contexto de certificado | Participante | Certificates |
 | `/app/notificacoes` | Central de mensagens | Participante | Notification |
-| `/app/perfil` | Edição do próprio perfil | Participante | Identity |
+| `/app/perfil` | Perfil (edição indisponível no Identity atual) | Participante | Identity |
 | `/organizador` | Dashboard administrativo | Organizador | Reports, Catalog |
 | `/organizador/eventos` | Gestão de eventos | Organizador | Catalog |
 | `/organizador/eventos/novo` | Cadastro de evento | Organizador | Catalog |

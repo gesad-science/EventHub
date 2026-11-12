@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.pytest_cache/
+test_catalog_e2e.py
+test_gateway.py
+test_events.py
+test_outbox.py
+docker-compose.yml
+rabbitmq-users.dev.json

@@ -1,0 +1,8 @@
+{
+  "users": [
+    { "name": "catalog", "password": "catalog", "tags": ["administrator"] }
+  ],
+  "permissions": [
+    { "user": "catalog", "vhost": "/", "configure": ".*", "write": ".*", "read": ".*" }
+  ]
+}

@@ -8,6 +8,8 @@ resources:
   - rabbitmq
   - identity/deployment.yaml
   - auth-verifier/deployment.yaml
+  - catalog-service/deployment.yaml
+  - registration/deployment.yaml
   - payment/deployment.yaml
   - payment/networkpolicy.yaml
   - fake-provider/deployment.yaml

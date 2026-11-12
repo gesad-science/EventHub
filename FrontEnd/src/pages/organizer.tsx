@@ -51,6 +51,10 @@ const date = (value: string) =>
     month: "short",
     year: "numeric",
   }).format(new Date(value))
+const toLocalDateTime = (value: string) => {
+  const date = new Date(value)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
 const money = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
     value,
@@ -74,8 +78,8 @@ export function OrganizerDashboard() {
     queryFn: services.report.trend,
   })
   const events = useQuery({
-    queryKey: ["events"],
-    queryFn: () => services.catalog.listEvents(),
+    queryKey: ["managed-events"],
+    queryFn: () => services.catalog.listManagedEvents(),
   })
   const cards = metrics.data
     ? [
@@ -83,21 +87,21 @@ export function OrganizerDashboard() {
           CalendarDays,
           metrics.data.totalEvents,
           "Total de eventos",
-          "+2 neste semestre",
+          "Catálogo real",
           "bg-blue-50 text-blue-600",
         ],
         [
           TicketCheck,
           metrics.data.registrations,
           "Inscrições",
-          "+18% no período",
+          "Registration real",
           "bg-violet-50 text-violet-600",
         ],
         [
           TrendingUp,
           `${metrics.data.occupancyRate}%`,
           "Taxa de ocupação",
-          "+4,2 p.p.",
+          "Projeção do catálogo",
           "bg-emerald-50 text-emerald-600",
         ],
         [
@@ -116,13 +120,9 @@ export function OrganizerDashboard() {
       <PageHeader
         eyebrow="Visão operacional"
         title="Dashboard"
-        description="Indicadores consolidados da organização e dos eventos publicados."
+        description="Eventos, inscrições e ocupação reais. Payment e demais serviços ainda não implementados."
         action={
           <div className="flex gap-2">
-            <Select>
-              <option>Últimos 6 meses</option>
-              <option>Este mês</option>
-            </Select>
             <Link to="/organizador/eventos/novo">
               <Button>
                 <Plus className="size-4" /> Novo evento
@@ -158,7 +158,7 @@ export function OrganizerDashboard() {
               Inscrições e comparecimento
             </h2>
             <p className="text-xs text-[#8190a4]">
-              Evolução no período selecionado
+              Série de demonstração, não representa dados reais
             </p>
           </div>
           <div className="h-72">
@@ -275,8 +275,8 @@ export function OrganizerDashboard() {
 
 export function ManageEventsPage() {
   const query = useQuery({
-    queryKey: ["events"],
-    queryFn: () => services.catalog.listEvents(),
+    queryKey: ["managed-events"],
+    queryFn: () => services.catalog.listManagedEvents(),
   })
   const cache = useQueryClient()
   const toast = useToast()
@@ -284,8 +284,10 @@ export function ManageEventsPage() {
   const status = useMutation({
     mutationFn: ({ id, status }: { id: string; status: Event["status"] }) =>
       services.catalog.setEventStatus(id, status),
-    onSuccess: () => {
+    onSuccess: (event) => {
       cache.invalidateQueries({ queryKey: ["events"] })
+      cache.invalidateQueries({ queryKey: ["managed-events"] })
+      cache.invalidateQueries({ queryKey: ["managed-event", event.id] })
       toast("Status do evento atualizado")
     },
     onError: (error) => toast(error.message, "error"),
@@ -318,6 +320,11 @@ export function ManageEventsPage() {
         <LoadingState />
       ) : query.error ? (
         <ErrorState error={query.error} />
+      ) : !filtered?.length ? (
+        <EmptyState
+          title={search ? "Nenhum evento encontrado" : "Nenhum evento cadastrado"}
+          description={search ? "Tente outra busca." : "Use Novo evento para criar o primeiro rascunho."}
+        />
       ) : (
         <Card className="overflow-auto">
           <table className="w-full min-w-[900px] text-left text-sm">
@@ -336,7 +343,7 @@ export function ManageEventsPage() {
                   <td className="px-6 py-4">
                     <strong className="block">{event.name}</strong>
                     <small className="text-[#8290a4]">
-                      {event.category} · {event.location}
+                      {event.location}
                     </small>
                   </td>
                   <td>
@@ -348,11 +355,13 @@ export function ManageEventsPage() {
                   <td>{event.modality}</td>
                   <td>
                     <div className="flex justify-end gap-1 pr-5">
-                      <Link to={`/eventos/${event.id}`}>
-                        <Button variant="ghost" title="Visualizar">
-                          <Eye className="size-4" />
-                        </Button>
-                      </Link>
+                      {event.status === "published" && (
+                        <Link to={`/eventos/${event.id}`}>
+                          <Button variant="ghost" title="Visualizar">
+                            <Eye className="size-4" />
+                          </Button>
+                        </Link>
+                      )}
                       <Link to={`/organizador/eventos/${event.id}/editar`}>
                         <Button variant="ghost" title="Editar">
                           <Edit3 className="size-4" />
@@ -399,15 +408,31 @@ export function EventFormPage() {
   const { eventId } = useParams()
   const navigate = useNavigate()
   const toast = useToast()
+  const cache = useQueryClient()
+  const [selectedModality, setSelectedModality] = useState<Event["modality"] | null>(null)
   const query = useQuery({
-    queryKey: ["event", eventId],
+    queryKey: ["managed-event", eventId],
     enabled: !!eventId,
-    queryFn: () => services.catalog.getEvent(eventId!),
+    queryFn: () => services.catalog.getManagedEvent(eventId!),
   })
   const save = useMutation({
-    mutationFn: services.catalog.saveEvent,
+    mutationFn: async (input: Parameters<typeof services.catalog.saveEvent>[0]) => {
+      if (input.id && input.capacity !== null && input.capacity !== undefined) {
+        await services.registration.configureEventSeats(input.id, input.capacity, input.occupied ?? 0)
+        try {
+          return await services.catalog.saveEvent(input)
+        } catch (error) {
+          cache.invalidateQueries()
+          throw new Error(`Vagas atualizadas, mas os demais dados do evento não foram salvos: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      return services.catalog.saveEvent(input)
+    },
     onSuccess: (event) => {
       toast(eventId ? "Evento atualizado" : "Evento criado como rascunho")
+      cache.invalidateQueries({ queryKey: ["managed-events"] })
+      cache.invalidateQueries({ queryKey: ["managed-event", event.id] })
+      cache.invalidateQueries({ queryKey: ["events"] })
       navigate(`/organizador/eventos/${event.id}/atividades`)
     },
     onError: (error) => toast(error.message, "error"),
@@ -415,31 +440,58 @@ export function EventFormPage() {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
-    save.mutate({
+    const starts = new Date(String(data.get("startDate")))
+    const ends = new Date(String(data.get("endDate")))
+    const name = String(data.get("name")).trim()
+    const description = String(data.get("description")).trim()
+    if (name.length < 3 || !description) {
+      toast("Informe um nome com pelo menos 3 caracteres e uma descrição.", "error")
+      return
+    }
+    if (!Number.isFinite(starts.getTime()) || !Number.isFinite(ends.getTime()) || ends <= starts) {
+      toast("A data final deve ser posterior à data inicial.", "error")
+      return
+    }
+    const modality = String(data.get("modality")) as Event["modality"]
+    const venue = String(data.get("venue") || "").trim()
+    const onlineUrl = String(data.get("onlineUrl") || "").trim()
+    const capacity = Number(data.get("capacity"))
+    const occupied = Number(data.get("occupied"))
+    if (occupied > capacity) {
+      toast("Vagas ocupadas não podem exceder a capacidade.", "error")
+      return
+    }
+    const input = {
       id: eventId,
-      name: String(data.get("name")),
-      description: String(data.get("description")),
-      category: String(data.get("category")),
-      modality: String(data.get("modality")) as Event["modality"],
-      location: String(data.get("location")),
-      startDate: new Date(String(data.get("startDate"))).toISOString(),
-      endDate: new Date(String(data.get("endDate"))).toISOString(),
-    })
+      name,
+      description,
+      modality,
+      location: modality === "Online" ? onlineUrl : venue,
+      venue,
+      city: String(data.get("city") || "").trim(),
+      onlineUrl,
+      startDate: starts.toISOString(),
+      endDate: ends.toISOString(),
+      capacity, occupied, price: Number(data.get("price")),
+    }
+    save.mutate(input)
   }
   if (eventId && query.isLoading) return <LoadingState />
+  if (eventId && query.error) return <ErrorState error={query.error} />
   const event = query.data
+  const modality = selectedModality ?? event?.modality ?? "Presencial"
   return (
     <>
       <PageHeader
         eyebrow="Gestão de eventos"
         title={eventId ? "Editar evento" : "Novo evento"}
-        description="Informações públicas e configurações gerais do evento."
+        description={eventId ? "Atualize as informações do evento." : "O evento será salvo como rascunho. Publique-o na gestão para exibi-lo no catálogo."}
       />
       <Card className="max-w-4xl p-6 sm:p-8">
         <form onSubmit={submit} className="grid gap-5 sm:grid-cols-2">
           <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">
             Nome do evento
-            <Input name="name" defaultValue={event?.name} required />
+            <Input name="name" defaultValue={event?.name} required minLength={3} maxLength={200} pattern=".*\S.*" />
           </label>
           <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">
             Descrição
@@ -451,47 +503,61 @@ export function EventFormPage() {
             />
           </label>
           <label className="grid gap-1.5 text-sm font-semibold">
-            Categoria
-            <Select
-              name="category"
-              defaultValue={event?.category || "Tecnologia"}
-            >
-              <option>Tecnologia</option>
-              <option>Pesquisa</option>
-              <option>Design</option>
-              <option>Negócios</option>
-            </Select>
+            Capacidade total do evento
+            <Input type="number" name="capacity" min="1" step="1" required defaultValue={event?.capacity ?? 100} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">
+            Total de vagas ocupadas
+            <Input type="number" name="occupied" min="0" step="1" required defaultValue={event?.occupied ?? 0} />
+            <span className="text-xs font-normal">Inclua inscrições confirmadas; não pode ser menor que elas.</span>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">
+            Preço da inscrição no evento
+            <Input type="number" name="price" min="0" step="0.01" required defaultValue={event?.price ?? 0} />
           </label>
           <label className="grid gap-1.5 text-sm font-semibold">
             Modalidade
             <Select
               name="modality"
-              defaultValue={event?.modality || "Presencial"}
+              value={modality}
+              onChange={(e) => setSelectedModality(e.target.value as Event["modality"])}
             >
               <option>Presencial</option>
               <option>Online</option>
               <option>Híbrido</option>
             </Select>
           </label>
-          <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">
-            Local
-            <Input name="location" defaultValue={event?.location} required />
-          </label>
+          <div className={modality === "Online" ? "hidden" : "grid gap-5 sm:col-span-2"}>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              Local presencial
+              <Input name="venue" defaultValue={event?.venue} required={modality !== "Online"} disabled={modality === "Online"} maxLength={200} pattern=".*\S.*" />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              Cidade
+              <Input name="city" defaultValue={event?.city} disabled={modality === "Online"} maxLength={100} />
+            </label>
+          </div>
+          <div className={modality === "Presencial" ? "hidden" : "sm:col-span-2"}>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              URL online
+              <Input name="onlineUrl" type="url" defaultValue={event?.onlineUrl} required={modality !== "Presencial"} disabled={modality === "Presencial"} maxLength={500} />
+            </label>
+          </div>
           <label className="grid gap-1.5 text-sm font-semibold">
             Data inicial
             <Input
-              type="date"
+              type="datetime-local"
               name="startDate"
-              defaultValue={event?.startDate.slice(0, 10) || "2026-06-12"}
+              defaultValue={event ? toLocalDateTime(event.startDate) : ""}
               required
             />
           </label>
           <label className="grid gap-1.5 text-sm font-semibold">
             Data final
             <Input
-              type="date"
+              type="datetime-local"
               name="endDate"
-              defaultValue={event?.endDate.slice(0, 10) || "2026-06-14"}
+              defaultValue={event ? toLocalDateTime(event.endDate) : ""}
               required
             />
           </label>
@@ -519,26 +585,29 @@ export function ManageActivitiesPage() {
   const cache = useQueryClient()
   const toast = useToast()
   const event = useQuery({
-    queryKey: ["event", eventId],
-    queryFn: () => services.catalog.getEvent(eventId),
+    queryKey: ["managed-event", eventId],
+    queryFn: () => services.catalog.getManagedEvent(eventId),
   })
   const query = useQuery({
-    queryKey: ["activities", eventId],
-    queryFn: () => services.catalog.listActivities(eventId),
+    queryKey: ["managed-activities", eventId],
+    queryFn: () => services.catalog.listManagedActivities(eventId),
   })
   const save = useMutation({
     mutationFn: (input: Parameters<typeof services.catalog.saveActivity>[1]) =>
       services.catalog.saveActivity(eventId, input),
     onSuccess: () => {
+      cache.invalidateQueries({ queryKey: ["managed-activities", eventId] })
       cache.invalidateQueries({ queryKey: ["activities", eventId] })
       setOpen(false)
       toast("Atividade cadastrada")
     },
+    onError: (error) => toast(error.message, "error"),
   })
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
-    const capacity = Number(data.get("capacity"))
+    const capacityValue = String(data.get("capacity") || "")
+    const capacity = capacityValue ? Number(capacityValue) : null
     save.mutate({
       name: String(data.get("name")),
       speaker: String(data.get("speaker")),
@@ -549,8 +618,6 @@ export function ManageActivitiesPage() {
       price: Number(data.get("price")),
       capacity,
       available: capacity,
-      waitlistEnabled: data.get("waitlist") === "on",
-      rules: ["Inscrição individual", "Documento com foto"],
     })
   }
   return (
@@ -558,15 +625,26 @@ export function ManageActivitiesPage() {
       <PageHeader
         eyebrow="Programação"
         title={event.data?.name || "Atividades"}
-        description="Configure horários, responsáveis, capacidade, preço e lista de espera."
+        description="Configure horários, responsáveis, capacidade e preço."
         action={
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={() => setOpen(true)} disabled={!event.data || !!query.error}>
             <Plus className="size-4" /> Nova atividade
           </Button>
         }
       />
-      {query.isLoading ? (
+      {event.data?.status === "draft" && (
+        <p className="mb-5 text-sm text-[#667289]">
+          Este evento é um rascunho. Após configurar a programação, acesse{" "}
+          <Link className="font-semibold text-[#276EF1]" to="/organizador/eventos">gestão de eventos</Link>{" "}
+          para publicá-lo no catálogo.
+        </p>
+      )}
+      {event.isLoading || query.isLoading ? (
         <LoadingState />
+      ) : event.error ? (
+        <ErrorState error={event.error} />
+      ) : query.error ? (
+        <ErrorState error={query.error} />
       ) : query.data?.length ? (
         <div className="grid gap-4">
           {query.data.map((activity) => (
@@ -587,7 +665,7 @@ export function ManageActivitiesPage() {
               <div className="grid grid-cols-3 gap-6 text-center text-xs">
                 <span>
                   <strong className="block text-sm">
-                    {activity.available}/{activity.capacity}
+                    {activity.capacity === null ? "Ilimitada" : `${activity.available}/${activity.capacity}`}
                   </strong>
                   Vagas
                 </span>
@@ -596,12 +674,6 @@ export function ManageActivitiesPage() {
                     {activity.price ? money(activity.price) : "Grátis"}
                   </strong>
                   Preço
-                </span>
-                <span>
-                  <strong className="block text-sm">
-                    {activity.waitlistEnabled ? "Ativa" : "Não"}
-                  </strong>
-                  Espera
                 </span>
               </div>
             </Card>
@@ -637,13 +709,12 @@ export function ManageActivitiesPage() {
             <Input name="endsAt" type="datetime-local" required />
           </label>
           <label className="grid gap-1 text-sm font-semibold">
-            Capacidade
+            Capacidade (deixe em branco para ilimitada)
             <Input
               name="capacity"
               type="number"
               min="1"
               defaultValue="30"
-              required
             />
           </label>
           <label className="grid gap-1 text-sm font-semibold">
@@ -657,10 +728,6 @@ export function ManageActivitiesPage() {
               required
             />
           </label>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input name="waitlist" type="checkbox" defaultChecked /> Habilitar
-            lista de espera
-          </label>
           <Button className="sm:col-span-2" disabled={save.isPending}>
             Salvar atividade
           </Button>
@@ -671,9 +738,11 @@ export function ManageActivitiesPage() {
 }
 
 function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
+  const { eventId } = useParams()
   const query = useQuery({
     queryKey: ["registrations", "all"],
     queryFn: services.registration.listAll,
+    refetchInterval: 3000,
   })
   const cache = useQueryClient()
   const toast = useToast()
@@ -706,7 +775,7 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                 <tr>
                   <th className="px-6 py-3">Inscrição</th>
                   <th>Participante</th>
-                  <th>Atividade</th>
+                  <th>Evento ou atividade</th>
                   <th>Status</th>
                   <th>Presença</th>
                   {checkin && <th />}
@@ -714,7 +783,7 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
               </thead>
               <tbody>
                 {query.data
-                  ?.filter((item) => item.id.includes(search))
+                  ?.filter((item) => item.id.includes(search) && (!eventId || item.eventId === eventId))
                   .map((registration) => (
                     <tr
                       key={registration.id}
@@ -724,11 +793,9 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                         {registration.id}
                       </td>
                       <td>
-                        {registration.participantId === "user-participant"
-                          ? "Marina Alves"
-                          : "João Mendes"}
+                        {registration.participantId}
                       </td>
-                      <td className="font-medium">{registration.activityId}</td>
+                      <td className="font-medium">{registration.kind === "event" ? `Evento ${registration.eventId}` : `Atividade ${registration.activityId}`}</td>
                       <td>
                         <Badge status={registration.status} />
                       </td>

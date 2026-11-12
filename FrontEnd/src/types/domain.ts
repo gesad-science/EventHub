@@ -1,6 +1,6 @@
 export type Role = "participant" | "organizer"
 export type EventStatus = "draft" | "published" | "cancelled"
-export type RegistrationStatus = "confirmed" | "pending_payment" | "waitlisted" | "cancelled" | "expired" | "declined"
+export type RegistrationStatus = "confirmed" | "pending_payment" | "cancelled" | "expired" | "declined"
 export type PaymentStatus = "approved" | "pending" | "declined" | "expired"
 
 export interface User {
@@ -27,11 +27,19 @@ export interface Event {
   category: string
   modality: "Presencial" | "Online" | "Híbrido"
   location: string
+  venue?: string
+  city?: string
+  onlineUrl?: string
   startDate: string
   endDate: string
   status: EventStatus
   cover: string
   featured?: boolean
+  capacity: number | null
+  occupied: number
+  reserved: number
+  available: number | null
+  price: number
 }
 
 export interface Activity {
@@ -44,16 +52,18 @@ export interface Activity {
   startsAt: string
   endsAt: string
   price: number
-  capacity: number
-  available: number
-  waitlistEnabled: boolean
-  rules: string[]
+  capacity: number | null
+  available: number | null
+  registrationStatus?: string
 }
 
 export interface Registration {
   id: string
   participantId: string
-  activityId: string
+  activityId: string | null
+  eventId: string
+  kind: "event" | "activity"
+  price: number
   status: RegistrationStatus
   createdAt: string
   expiresAt?: string
