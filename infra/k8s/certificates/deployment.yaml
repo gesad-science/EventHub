@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: certificates
+spec:
+  # RQ02: certificados ficam quase ociosos; uma réplica basta. O serviço suporta várias
+  # (migração com advisory lock, relay com SKIP LOCKED, emissão idempotente por constraint).
+  replicas: 1
+  selector:
+    matchLabels: { app: certificates }
+  template:
+    metadata:
+      labels: { app: certificates }
+    spec:
+      containers:
+        - name: certificates
+          image: eventhub/certificates:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: CERTIFICATES_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: CERTIFICATES_DB_PASSWORD }
+            - name: DATABASE_URL
+              value: postgresql+psycopg://certificates:$(CERTIFICATES_DB_PASSWORD)@postgres:5432/certificates
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+            # RN06: "attendance" exige check-in (attendance.checked_in); "registration" aceita
+            # inscrição confirmada, útil para demonstrar enquanto o Checkin não existe.
+            - name: ELIGIBILITY_MODE
+              value: attendance
+            # Endereço impresso no certificado para validação pública.
+            - name: PUBLIC_BASE_URL
+              value: http://localhost:8080
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: certificates
+spec:
+  selector: { app: certificates }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

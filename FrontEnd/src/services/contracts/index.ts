@@ -79,6 +79,7 @@ export interface CertificateService {
   listMine(): Promise<Certificate[]>
   listAll(): Promise<Certificate[]>
   get(id: string): Promise<Certificate>
+  downloadImage(id: string): Promise<Blob>
 }
 
 export interface ReportService {

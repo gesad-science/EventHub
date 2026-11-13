@@ -4,8 +4,9 @@ Aplicação React/Vite para consultar e administrar eventos acadêmicos.
 O catálogo, a identidade e as inscrições usam serviços reais pelo Traefik.
 O Registration controla vagas em PostgreSQL e atualiza a projeção do catálogo
 pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendentes
-e expiram após 15 minutos, sem aprovação simulada. Notificações e certificados
-exibem estados vazios; check-in ainda não está disponível.
+e expiram após 15 minutos, sem aprovação simulada. Certificados usam o serviço
+real (listagem e download da imagem PNG); notificações exibem estados vazios e o
+check-in ainda não está disponível.
 
 ## Executar localmente
 

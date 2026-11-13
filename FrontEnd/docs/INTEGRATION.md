@@ -21,7 +21,10 @@ vagas no Catalog; essas rotas foram removidas.
 
 Os adapters HTTP propostos e os mocks antigos de inscrição/pagamento foram
 removidos. Payment ainda não está implementado: inscrições pagas ficam pendentes
-até expirar. Outros serviços ausentes exibem placeholders explícitos ou estados
+até expirar. Certificates é real: o participante lista e baixa a imagem PNG
+(`/api/v1/certificates/me` e `/{id}/image`) e o organizador lista os da organização
+(`/managed`). A emissão é feita pela API (`POST /api/v1/certificates`), ainda sem tela.
+Outros serviços ausentes exibem placeholders explícitos ou estados
 vazios. Indicadores de inscrições e ocupação usam dados reais; séries temporais
 ainda não possuem backend e começam vazias.
 

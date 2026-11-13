@@ -17,7 +17,7 @@ O diagrama anexado define Traefik como API Gateway, RabbitMQ como broker assínc
 | Certificates | RF10 | Elegibilidade, emissão e download. |
 | Reports | RF11 | Projeções e indicadores, sem bloquear operações transacionais. |
 
-Identity, Catalog e Registration já são acessados pelo frontend. Registration
+Identity, Catalog, Registration e Certificates já são acessados pelo frontend. Registration
 controla capacidade em PostgreSQL, publica outbox e recebe snapshots do Catalog.
 Catalog aplica projeções de vagas com deduplicação e revisão crescente.
 Os demais serviços não estão implementados. Abaixo está o fluxo pago futuro;

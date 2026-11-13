@@ -924,6 +924,8 @@ export function OrganizerCertificatesPage() {
       />
       {query.isLoading ? (
         <LoadingState />
+      ) : query.error ? (
+        <ErrorState error={query.error} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {query.data?.map((item) => (
@@ -935,11 +937,14 @@ export function OrganizerCertificatesPage() {
                 <Badge status={item.status} />
               </div>
               <h3 className="mt-4 text-sm font-semibold">
-                {item.participantId}
+                {item.participantName ?? item.participantId}
               </h3>
               <p className="mt-1 text-xs text-[#7a8699]">
-                Atividade: {item.activityId}
+                {item.title ? `${item.title}${item.eventTitle ? ` · ${item.eventTitle}` : ""}` : `Atividade: ${item.activityId}`}
               </p>
+              {item.code && (
+                <p className="mt-1 font-mono text-xs text-[#7a8699]">{item.code}</p>
+              )}
               {item.reason && (
                 <p className="mt-3 rounded-lg bg-slate-50 p-2 text-xs text-[#677389]">
                   {item.reason}

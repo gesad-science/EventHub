@@ -10,6 +10,7 @@ resources:
   - auth-verifier/deployment.yaml
   - catalog-service/deployment.yaml
   - registration/deployment.yaml
+  - certificates/deployment.yaml
   - whoami/deployment.yaml
   - gateway/middlewares.yaml
   - gateway/routes.yaml
