@@ -59,6 +59,9 @@ projeções locais alimentadas pelo RabbitMQ de Catalog, Registration, Checkin e
 contratos Payment, sem acesso cruzado a bancos. O frontend não calcula indicadores
 consultando outros serviços nem usa percentuais fictícios.
 A tela mostra indisponibilidade da API e avisa quando o consumidor perde conexão.
+Os e-mails são enviados pelo [Notification Python](../../services/notification/README.md)
+ao Mailpit a partir das ações reais no broker. O centro de notificações web ainda é
+uma demonstração separada; não é a caixa de e-mails do serviço.
 Inscrições e presenças principais são de eventos; atividades aparecem por destino.
 Receita é líquida de reembolsos confirmados e a série tem 30 dias em UTC.
 Outros serviços ausentes exibem placeholders explícitos ou estados

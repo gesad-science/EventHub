@@ -42,6 +42,9 @@ Outros comandos:
 | `make test-certificates` | testes unitários e com PostgreSQL do serviço de certificados, dentro do pod |
 | `make test-reports` | projeções, indicadores, reembolsos, datas UTC e autorização com PostgreSQL isolado |
 | `make smoke-reports` | dashboard real de eventos, inscrições e presença, pagamentos/reembolsos pelo contrato, isolamento e persistência |
+| `make test-notification` | inbox, e-mails, deduplicação, histórico e retry SMTP com PostgreSQL isolado |
+| `make smoke-notification` | e-mails reais no Mailpit e recuperação após parar Notification/SMTP |
+| `make mailpit-ui` | caixa de e-mails local em http://localhost:8025 |
 | `make test-registration-snapshots` | verifica snapshots, capacidade e FIFO entre destinos; limpa os dados próprios do teste |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
@@ -67,8 +70,9 @@ cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
           identity / catalog-service / registration / checkin / certificates / reports / whoami (Payment ainda não implementado)
+          RabbitMQ ──► notification ──SMTP──► Mailpit (e-mails locais)
 
-PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates, reports)
+PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates, reports, notification)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
 CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem porta externa
 ```
@@ -83,6 +87,8 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
 | certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
 | reports | Python / FastAPI + PostgreSQL | projeção CQRS de inscrições, pagamentos, vagas e comparecimento por organização (RF11) |
+| notification | Python / FastAPI + PostgreSQL + SMTP | e-mails de inscrições, pagamentos, presença, certificados e cancelamento; inbox e retry persistente (RF08/RN05) |
+| Mailpit | SMTP + SQLite em PVC | captura e-mails locais sem enviar para a internet; inspeção por `make mailpit-ui` |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -193,7 +199,22 @@ scripts/              up, build das imagens, geração de segredos, smoke test
 docs/                 enunciado e diagrama de arquitetura
 ```
 
-Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Se ele tiver banco, o banco e o usuário já existem (`<nome>`, senha `<NOME>_DB_PASSWORD` no secret `postgres-credentials`).
+Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Para banco próprio, inclua o nome em `SERVICE_DATABASES` do PostgreSQL e a chave `<NOME>_DB_PASSWORD` no gerador de segredos e no exemplo. `make up` cria o banco/usuário e preserva os segredos existentes.
+
+## E-mails de notificação
+
+O [Notification](services/notification/README.md) envia e-mails pelo Mailpit local,
+alimentado pelo RabbitMQ. Inscrições, pagamentos, check-in, certificados e cancelamento
+de evento são notificados com dados reais; o histórico anterior à primeira implantação
+é somente projetado, sem disparar e-mails antigos. Inbox e fila de envio são persistentes,
+com deduplicação e backoff SMTP. O serviço não acessa bancos alheios e não expõe uma API
+para enviar mensagens arbitrárias. A inbox web do frontend permanece uma demonstração.
+
+Use `make mailpit-ui` para abrir a caixa em http://localhost:8025.
+`make smoke-notification` interrompe temporariamente Notification e Mailpit para
+verificar recuperação: combine a execução em ambientes compartilhados.
+Health: `/health/notification`; Swagger: `/notification/docs`.
+
 ## Certificados
 
 Detalhes em [`services/certificates/README.md`](services/certificates/README.md). OpenAPI em `/certificates/docs`.

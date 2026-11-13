@@ -12,6 +12,8 @@ resources:
   - registration/deployment.yaml
   - certificates/deployment.yaml
   - reports/deployment.yaml
+  - notification/deployment.yaml
+  - notification/mailpit.yaml
   - checkin/couchdb.yaml
   - checkin/deployment.yaml
   - whoami/deployment.yaml

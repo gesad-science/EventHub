@@ -31,9 +31,11 @@ REGISTRATION_DB_PASSWORD=$(rand)
 PAYMENT_DB_PASSWORD=$(rand)
 CERTIFICATES_DB_PASSWORD=$(rand)
 REPORTS_DB_PASSWORD=$(rand)
+NOTIFICATION_DB_PASSWORD=$(rand)
 EOT
 ensure_key postgres.env CERTIFICATES_DB_PASSWORD
 ensure_key postgres.env REPORTS_DB_PASSWORD
+ensure_key postgres.env NOTIFICATION_DB_PASSWORD
 
 write_once checkin.env <<EOT
 COUCHDB_USER=checkin
