@@ -1,6 +1,6 @@
 export type Role = "participant" | "organizer"
 export type EventStatus = "draft" | "published" | "cancelled"
-export type RegistrationStatus = "confirmed" | "pending_payment" | "cancelled" | "expired" | "declined"
+export type RegistrationStatus = "confirmed" | "pending_payment" | "pending_catalog" | "waitlisted" | "cancelled" | "expired" | "declined"
 export type PaymentStatus = "approved" | "pending" | "declined" | "expired"
 
 export interface User {
@@ -40,6 +40,7 @@ export interface Event {
   reserved: number
   available: number | null
   price: number
+  waitlistEnabled?: boolean
 }
 
 export interface Activity {
@@ -55,6 +56,7 @@ export interface Activity {
   capacity: number | null
   available: number | null
   registrationStatus?: string
+  waitlistEnabled?: boolean
 }
 
 export interface Registration {
@@ -68,6 +70,8 @@ export interface Registration {
   createdAt: string
   expiresAt?: string
   checkedIn?: boolean
+  /** Página de pagamento do provedor, enquanto a inscrição aguarda pagamento. */
+  checkoutUrl?: string
 }
 
 export interface Payment {
@@ -76,6 +80,20 @@ export interface Payment {
   amount: number
   status: PaymentStatus
   createdAt: string
+}
+
+export interface CheckinRecord {
+  registrationId: string
+  participantId: string
+  participantName: string
+  participantEmail: string
+  eventId: string
+  targetId: string
+  kind: "event" | "activity"
+  status: string
+  checkinStatus: "none" | "pending" | "confirmed" | "rejected"
+  reason?: string | null
+  checkedInAt?: string | null
 }
 
 export interface Notification {
@@ -95,6 +113,10 @@ export interface Certificate {
   status: "available" | "pending" | "ineligible"
   reason?: string
   issuedAt?: string
+  code?: string
+  title?: string
+  eventTitle?: string
+  participantName?: string
 }
 
 export interface DashboardMetrics {
@@ -106,6 +128,35 @@ export interface DashboardMetrics {
   revenue: number
   checkins: number
   attendanceRate: number
+  confirmedRegistrations: number
+  registeredUsers: number
+  activityRegistrations: number
+  capacity: number
+  occupiedSeats: number
+  reservedSeats: number
+  availableSeats: number
+  unlimitedEvents: number
+  grossRevenue: number
+  refunds: number
+}
+
+export interface ReportDashboard {
+  overview: DashboardMetrics
+  trend: Array<{ date: string; label: string; registrations: number; checkins: number }>
+  targets: Array<{
+    id: string; eventId: string; kind: "event" | "activity"; title: string; status: string
+    startsAt: string; endsAt: string; active: boolean; capacity: number | null
+    occupied: number; reserved: number; available: number | null; registrations: number
+    confirmedRegistrations: number; waitlisted: number; checkins: number
+    occupancyRate: number; attendanceRate: number
+  }>
+  payments: { confirmed: number; declined: number; refunded: number; pending: number }
+  generatedAt: string
+  lastProjectedAt: string | null
+  streamConnected: boolean
+  registrationsWithoutDate: number
+  timezone: "UTC"
+  periodDays: 30
 }
 
 export type DemoScenario = "normal" | "notification_failure" | "service_unavailable" | "timeout"

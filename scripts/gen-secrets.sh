@@ -14,12 +14,32 @@ write_once() {
   echo "gerado:  $file"
 }
 
+# Acrescenta uma chave que falte num arquivo já existente (serviço novo em cluster antigo).
+ensure_key() {
+  local file="$dir/$1" key="$2"
+  if ! grep -q "^$key=" "$file"; then
+    echo "$key=$(rand)" >> "$file"
+    echo "acrescentado: $key em $file"
+  fi
+}
+
 write_once postgres.env <<EOT
 POSTGRES_PASSWORD=$(rand)
 IDENTITY_DB_PASSWORD=$(rand)
 CATALOG_DB_PASSWORD=$(rand)
 REGISTRATION_DB_PASSWORD=$(rand)
 PAYMENT_DB_PASSWORD=$(rand)
+CERTIFICATES_DB_PASSWORD=$(rand)
+REPORTS_DB_PASSWORD=$(rand)
+NOTIFICATION_DB_PASSWORD=$(rand)
+EOT
+ensure_key postgres.env CERTIFICATES_DB_PASSWORD
+ensure_key postgres.env REPORTS_DB_PASSWORD
+ensure_key postgres.env NOTIFICATION_DB_PASSWORD
+
+write_once checkin.env <<EOT
+COUCHDB_USER=checkin
+COUCHDB_PASSWORD=$(rand)
 EOT
 
 write_once rabbitmq.env <<EOT

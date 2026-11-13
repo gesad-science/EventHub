@@ -17,22 +17,33 @@ O diagrama anexado define Traefik como API Gateway, RabbitMQ como broker assínc
 | Certificates | RF10 | Elegibilidade, emissão e download. |
 | Reports | RF11 | Projeções e indicadores, sem bloquear operações transacionais. |
 
-Identity, Catalog e Registration já são acessados pelo frontend. Registration
+Identity, Catalog, Registration e Certificates já são acessados pelo frontend. Registration
 controla capacidade em PostgreSQL, publica outbox e recebe snapshots do Catalog.
-Catalog aplica projeções de vagas com deduplicação e revisão crescente.
-Os demais serviços não estão implementados. Abaixo está o fluxo pago futuro;
-na entrega atual as reservas pagas ficam pendentes por 15 minutos e expiram,
-sem aprovação fictícia.
+Catalog aplica projeções de vagas com deduplicação e revisão crescente e separa
+comandos e consultas em tabelas CQRS. Inscrições gratuitas só confirmam após
+resposta do Catalog. Lista de espera FIFO e promoção automática são persistidas.
+Notification, Checkin, Certificates e Reports ainda não estão implementados.
 
 ## Fluxo pago
 
 1. Frontend consulta Catalog via Gateway.
-2. Registration cria reserva pendente com chave idempotente.
-3. Payment cria o pagamento e retorna estado pendente.
-4. O provedor simulado altera o estado do pagamento.
-5. No backend real, Payment publica evento no RabbitMQ.
-6. Registration confirma ou libera a reserva.
-7. Notification comunica o resultado de forma desacoplada.
-8. Reports atualiza sua projeção de modo eventual.
+2. Registration reserva a vaga (`pending_payment`) com chave idempotente.
+3. Fora da transação, Registration chama `POST /payments` (timeout de 2 s,
+   circuit breaker) e devolve o `checkoutUrl` ao frontend.
+4. O participante paga na página do provedor; o webhook chega ao Payment.
+5. Payment publica `payment.confirmed` ou `payment.declined`.
+6. Na aprovação, Registration publica `registration.catalog.requested`.
+7. Catalog valida o destino, atualiza sua projeção e responde pelo broker.
+8. Registration confirma somente após `catalog.registration.accepted`
+   correlacionado; na negação/expiração libera a reserva.
+9. Notification comunica o resultado de forma desacoplada.
+10. Reports atualiza sua projeção de modo eventual.
+
+Payment indisponível no passo 3: resposta 503, vaga liberada e a mesma
+`Idempotency-Key` pode ser repetida. Promoções pagas da lista de espera recebem
+o checkout por um worker do Registration. Pagamento antes da aprovação não
+modifica a projeção do Catalog. Resultado aprovado após expiração tenta
+recuperar a vaga respeitando a fila; sem vaga, após cancelamento ou para
+pagamento adicional, solicita reembolso.
 
 Atomicidade de capacidade, concorrência, Saga/compensação, Outbox, autenticação JWT, rastreamento e consistência distribuída pertencem ao backend.

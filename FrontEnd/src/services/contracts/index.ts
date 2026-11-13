@@ -1,7 +1,8 @@
 import type {
   Activity,
   Certificate,
-  DashboardMetrics,
+  CheckinRecord,
+  ReportDashboard,
   DemoScenario,
   Event,
   Notification,
@@ -72,22 +73,24 @@ export interface NotificationService {
 }
 
 export interface CheckinService {
-  register(registrationId: string): Promise<Registration>
+  list(targetId: string): Promise<CheckinRecord[]>
+  get(registrationId: string): Promise<CheckinRecord>
+  register(registrationId: string): Promise<CheckinRecord>
 }
 
 export interface CertificateService {
+  remove(id: string): Promise<void>
+  issue(input: { participantId: string; targetId: string }): Promise<Certificate & { created: boolean }>
+  targets(): Promise<Array<{ id: string; eventId: string; kind: "event" | "activity"; title: string; endsAt: string; status: string }>>
+  participants(targetId: string): Promise<Array<{ id: string; name: string; email: string }>>
   listMine(): Promise<Certificate[]>
   listAll(): Promise<Certificate[]>
   get(id: string): Promise<Certificate>
+  downloadImage(id: string): Promise<Blob>
 }
 
 export interface ReportService {
-  overview(): Promise<DashboardMetrics>
-  trend(): Promise<Array<{
-    label: string
-    registrations: number
-    checkins: number
-  }>>
+  dashboard(): Promise<ReportDashboard>
 }
 
 export interface DemoService {

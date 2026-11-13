@@ -6,10 +6,15 @@ import uuid
 import pika
 from pydantic import BaseModel, Field
 from sqlalchemy import text, update
+from datetime import datetime, timezone
 
 from app.config import settings
 from app.database import SessionLocal, engine
 from app.models import Activity, Event
+from app.catalog_projection import refresh_entity
+from app.outbox import record_message
+from app.utils import aware
+from app.checkin_validation import validate_checkin
 
 logger = logging.getLogger("catalog.seats")
 
@@ -26,7 +31,13 @@ class SeatsProjection(BaseModel):
 def migrate_seats():
     with engine.begin() as connection:
         connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('catalog_seats_migration'))"))
+        connection.execute(text("CREATE SCHEMA IF NOT EXISTS catalog_read"))
+        # Tabelas existentes são migradas antes de criar os modelos de leitura.
+        from app.database import Base
+        Base.metadata.create_all(connection, tables=[Event.__table__, Activity.__table__])
         connection.execute(text("""
+          ALTER TABLE events ADD COLUMN IF NOT EXISTS waitlist_enabled boolean NOT NULL DEFAULT false;
+          ALTER TABLE activities ADD COLUMN IF NOT EXISTS waitlist_enabled boolean NOT NULL DEFAULT false;
           ALTER TABLE events ADD COLUMN IF NOT EXISTS capacity integer;
           ALTER TABLE events ADD COLUMN IF NOT EXISTS seats_taken integer NOT NULL DEFAULT 0;
           ALTER TABLE events ADD COLUMN IF NOT EXISTS seats_reserved integer NOT NULL DEFAULT 0;
@@ -55,19 +66,45 @@ def migrate_seats():
 
 
 def apply_projection(envelope):
-    projection = SeatsProjection.model_validate(envelope["payload"])
     event_id = uuid.UUID(envelope["eventId"])
-    entity = Event if projection.kind == "event" else Activity
     with SessionLocal.begin() as db:
-        exists = db.get(entity, projection.targetId)
-        if exists is None:
-            logger.warning("Projeção ignorada para entidade removida: %s", projection.targetId)
-            return
         inserted = db.execute(text("""
           INSERT INTO processed_events(event_id) VALUES (:id)
           ON CONFLICT DO NOTHING RETURNING event_id
         """), {"id": event_id}).first()
         if inserted is None:
+            return
+        event_type = envelope["type"]
+        if event_type == "checkin.attendance.requested":
+            validate_checkin(db, envelope)
+            return
+        if event_type.startswith(("catalog.event.", "catalog.activity.")):
+            kind = event_type.split(".")[1]
+            refresh_entity(db, kind, uuid.UUID(envelope["payload"][kind]["id"]))
+            return
+        if event_type not in ("registration.seats.changed", "registration.catalog.requested"):
+            raise ValueError(f"Evento não suportado: {event_type}")
+        projection = SeatsProjection.model_validate(envelope["payload"])
+        entity = Event if projection.kind == "event" else Activity
+        exists = db.get(entity, projection.targetId)
+        requested = event_type == "registration.catalog.requested"
+        accepted = exists is not None
+        if requested and accepted:
+            parent = exists if projection.kind == "event" else exists.event
+            accepted = parent.status.value == "PUBLISHED" and aware(parent.ends_at) > datetime.now(timezone.utc)
+            if projection.kind == "activity":
+                accepted = accepted and exists.status.value == "SCHEDULED" and exists.registration_required
+                now = datetime.now(timezone.utc)
+                accepted = accepted and (not exists.registration_opens_at or aware(exists.registration_opens_at) <= now)
+                accepted = accepted and aware(exists.registration_closes_at or exists.starts_at) > now
+        if requested:
+            registration_id = uuid.UUID(envelope["payload"]["registrationId"])
+            record_message(db, registration_id, "catalog.registration.accepted" if accepted else "catalog.registration.rejected", {
+                "registrationId": str(registration_id), "requestId": str(event_id),
+                "reason": None if accepted else "Evento ou atividade indisponível",
+            }, envelope.get("traceparent"))
+        if not accepted:
+            logger.warning("Projeção recusada para entidade indisponível: %s", projection.targetId)
             return
         db.execute(update(entity).where(
             entity.id == projection.targetId,
@@ -75,6 +112,7 @@ def apply_projection(envelope):
         ).values(capacity=projection.capacity, seats_taken=projection.occupied,
                  seats_reserved=projection.reserved, seats_revision=projection.revision,
                  updated_at=entity.updated_at))
+        refresh_entity(db, projection.kind, projection.targetId)
 
 
 def consume_seats(stop: threading.Event):

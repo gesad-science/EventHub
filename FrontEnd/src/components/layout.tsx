@@ -170,7 +170,7 @@ export function PublicLayout() {
               <p className="text-sm leading-6 text-slate-400">
                 Arquitetura de Software · UECE
                 <br />
-                Catálogo, identidade e inscrições reais. Payment ainda não implementado.
+                Catálogo, identidade, inscrições e pagamentos (checkout simulado) reais.
               </p>
             </div>
           </div>

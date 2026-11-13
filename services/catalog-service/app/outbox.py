@@ -49,6 +49,16 @@ def record_event(db: Session, entity: Event | Activity, action: str) -> None:
         },
     ))
 
+def record_message(db: Session, aggregate_id: uuid.UUID, event_type: str, payload: dict,
+                   traceparent: str | None = None) -> None:
+    event_id = uuid.uuid4()
+    db.add(OutboxEvent(
+        event_id=event_id, aggregate_type="registration", aggregate_id=aggregate_id,
+        event_type=event_type,
+        envelope={"eventId": str(event_id), "type": event_type, "version": 1,
+                  "occurredAt": datetime.now(timezone.utc).isoformat(),
+                  "traceparent": traceparent, "payload": payload},
+    ))
 
 def publish_one() -> bool:
     with SessionLocal.begin() as db:

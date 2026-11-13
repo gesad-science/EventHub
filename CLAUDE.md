@@ -30,7 +30,7 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 | Fake Provider | Simula o provedor externo (`PROVIDER_MODE=approve\|decline\|timeout\|random`) | Python / FastAPI | implementar |
 | Notification | E-mails a partir de eventos, enviados ao Mailpit (RF08, RN05) | TS | simular apenas |
 | Checkin | Check-in (RF09) | — | implementar |
-| Certificates | Certificados após a atividade (RF10, RN06) | — | implementar |
+| Certificates | Certificados após a atividade (RF10, RN06): imagem PNG, código de autenticação, validação pública | Python / FastAPI + SQLAlchemy + Pillow | feito |
 | Reports | Projeção CQRS com indicadores (RF11) | — | implementar (implementar se sobrar tempo) |
 
 ## Comunicação
@@ -46,14 +46,14 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 | Serviço | Publica | Consome |
 |---|---|---|
 | Catalog | `catalog.activity.published/updated`, `catalog.event.cancelled` | `registration.seats.changed` |
-| Registration | `registration.created/confirmed/cancelled/expired/payment_failed/waitlisted/promoted/seats.changed/refund_requested` | `catalog.activity.*`, `catalog.event.cancelled`, `payment.confirmed/declined` |
+| Registration | `registration.confirmed/cancelled/expired/declined/waitlisted/promoted/updated/seats.changed/refund_requested/catalog.requested/payment.requested` | `catalog.activity.*`, `catalog.event.*`, `catalog.registration.*`, `payment.confirmed/declined`, `attendance.checked_in` |
 | Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/refund_requested` |
 | Notification | — | `registration.*`, `payment.*`, `catalog.event.cancelled`, `certificate.issued` |
 | Checkin | `attendance.checked_in` | `registration.confirmed/cancelled` |
-| Certificates | `certificate.issued` | `attendance.checked_in`, `catalog.activity.updated` |
+| Certificates | `certificate.issued` | `attendance.checked_in`, `catalog.activity.*`, `catalog.event.*`, `registration.confirmed/cancelled` |
 | Reports | — | `#` |
 
-Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payload }`. Quem consome deduplica pelo `eventId` (tabela `processed_events`).
+Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payload }`. Quem consome deduplica pelo `eventId` (tabela `processed_events`). Eventos `registration.*` levam `registrationId`; valores em dinheiro vão sempre em centavos (`amountCents`). `registration.payment.requested` é um fato (a cobrança já existe no Payment, com `checkoutUrl`), não um pedido ao Payment.
 
 ## Decisões principais
 
@@ -83,4 +83,4 @@ Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payloa
 
 ## Estado atual
 
-Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak. Próximo passo: os serviços de negócio (Catalog, Registration, Payment, Notification).
+Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. Certificates implementado (ver `services/certificates/README.md`); o critério de presença usa `attendance.checked_in`, cujo contrato está documentado lá para o Checkin. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak. Próximo passo: os serviços de negócio (Catalog, Registration, Payment, Notification).

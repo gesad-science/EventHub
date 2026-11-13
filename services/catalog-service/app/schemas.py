@@ -19,6 +19,7 @@ class ORM(BaseModel):
 
 # ---------- Eventos ----------
 class EventCreate(BaseModel):
+    waitlist_enabled: bool = False
     title: str = Field(min_length=3, max_length=200)
     summary: str | None = Field(None, max_length=300)
     description: str | None = None
@@ -44,6 +45,7 @@ class EventCreate(BaseModel):
 
 class EventUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    waitlist_enabled: bool | None = None
     title: str | None = Field(None, min_length=3, max_length=200)
     summary: str | None = Field(None, max_length=300)
     description: str | None = None
@@ -64,6 +66,7 @@ class EventCancel(BaseModel):
 
 
 class EventOut(ORM):
+    waitlist_enabled: bool
     id: uuid.UUID
     organization_id: uuid.UUID
     title: str
@@ -97,6 +100,7 @@ class EventOut(ORM):
 
 
 class PublicEventOut(ORM):
+    waitlist_enabled: bool
     """Visão pública: sem dados internos de gestão."""
     id: uuid.UUID
     organization_id: uuid.UUID
@@ -141,6 +145,7 @@ class ResponsibleOut(ORM):
 
 
 class ActivityCreate(BaseModel):
+    waitlist_enabled: bool = False
     title: str = Field(min_length=3, max_length=200)
     description: str | None = None
     type: ActivityType = ActivityType.PALESTRA
@@ -158,6 +163,7 @@ class ActivityCreate(BaseModel):
 
 class ActivityUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    waitlist_enabled: bool | None = None
     title: str | None = Field(None, min_length=3, max_length=200)
     description: str | None = None
     type: ActivityType | None = None
@@ -173,6 +179,7 @@ class ActivityUpdate(BaseModel):
 
 
 class ActivityOut(ORM):
+    waitlist_enabled: bool
     id: uuid.UUID
     event_id: uuid.UUID
     title: str

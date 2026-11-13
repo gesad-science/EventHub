@@ -27,7 +27,8 @@ Todas as rotas protegidas redirecionam usuários não autenticados para `/login?
 | `/organizador/eventos/:eventId/atividades/nova` | Cadastro de atividade | Organizador da organização | Catalog |
 | `/organizador/eventos/:eventId/inscricoes` | Inscritos do evento | Organizador da organização | Registration |
 | `/organizador/inscricoes` | Todas as inscrições autorizadas | Organizador | Registration |
-| `/organizador/checkin` | Registro de presença | Organizador | Check-in, Registration |
+| `/organizador/checkin` | Seleção de evento/atividade para presença | Organizador | Catalog |
+| `/organizador/checkin/:targetId` | Inscritos com nome/e-mail, validação assíncrona e presença | Organizador da organização | Checkin |
 | `/organizador/pagamentos` | Pagamentos | Organizador | Payment |
 | `/organizador/certificados` | Emissão e elegibilidade | Organizador | Certificates |
 | `/organizador/relatorios` | Indicadores e gráficos | Organizador | Reports |

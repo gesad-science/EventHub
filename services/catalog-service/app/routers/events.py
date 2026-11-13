@@ -51,7 +51,7 @@ def update_event(body: EventUpdate, event: Event = Depends(owned_event),
     if event.status == EventStatus.CANCELLED:
         raise HTTPException(409, "Evento cancelado não pode ser editado")
     data = body.model_dump(exclude_unset=True)
-    for non_null in ("title", "starts_at", "ends_at", "modality", "price"):
+    for non_null in ("title", "starts_at", "ends_at", "modality", "price", "waitlist_enabled"):
         if non_null in data and data[non_null] is None:
             raise HTTPException(422, f"{non_null} não pode ser nulo")
     starts = data.get("starts_at", event.starts_at)

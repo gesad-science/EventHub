@@ -5,7 +5,8 @@
   "scripts": {
     "build": "prisma generate && tsc",
     "start": "prisma migrate deploy && node dist/main.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "yarn build && node --test test/*.test.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
@@ -16,6 +17,7 @@
     "amqplib": "^0.10.9",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
+    "opossum": "^10.0.0",
     "prisma": "^6.19.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
@@ -24,6 +26,7 @@
   "devDependencies": {
     "@types/amqplib": "^0.10.7",
     "@types/node": "^22.0.0",
+    "@types/opossum": "^8.1.9",
     "typescript": "^5.7.0"
   }
 }

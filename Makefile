@@ -2,14 +2,14 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration test-registration-snapshots test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-certificates smoke-checkin smoke-reports smoke-notification test-notification mailpit-ui test-reports test-checkin test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events test-catalog-checkin seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
 
 build:         ## rebuilda as imagens e reinicia os deployments
 	./scripts/build-images.sh
-	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration
+	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates deployment/checkin deployment/reports deployment/notification
 
 deploy:        ## reaplica os manifests
 	kubectl apply -k infra/k8s
@@ -24,11 +24,44 @@ smoke-catalog: ## testes do catálogo, autenticação e isolamento pelo gateway
 smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
 	node scripts/test-organizer-registration.mjs
 
-smoke-registration: ## 200 inscrições para 50 vagas, cascata, capacidade e expiração
+smoke-registration: ## 200/50 vagas, confirmação pelo broker, FIFO, pagamentos e cascata
 	node scripts/test-registrations.mjs
+
+smoke-certificates: ## emissão com presença antes do término, download e validação pelo gateway
+	NAMESPACE=$(NS) bash services/certificates/test_certificates.sh
+
+smoke-checkin: ## evento e atividade, nomes/e-mails, duplicatas, recusa e certificado com presença real
+	NAMESPACE=$(NS) node scripts/test-checkin.mjs
+
+smoke-reports: ## indicadores reais por organização, atualização, pagamento/reembolso e deduplicação
+	NAMESPACE=$(NS) node scripts/test-reports.mjs
+
+smoke-notification: ## e-mails reais no Mailpit, deduplicação e recuperação de falhas
+	NAMESPACE=$(NS) node scripts/test-notification.mjs
+
+test-notification: ## inbox, SMTP, projeções, histórico e retry com banco isolado
+	kubectl -n $(NS) exec -i deploy/notification -- python - < services/notification/test_notification.py
+
+test-reports: ## projeções, agregações e autorização com PostgreSQL isolado
+	kubectl -n $(NS) exec -i deploy/reports -- python - < services/reports/test_reports.py
+
+test-checkin: ## testes Go com race detector e vet sem instalar Go no host
+	docker run --rm -v "$(CURDIR)/services/checkin:/src:ro" -w /src -e GOCACHE=/tmp/go-build -e GOPATH=/tmp/go golang:1.24 sh -c 'go test -race -count=1 ./... && go vet ./...'
+
+test-catalog-checkin: ## regras de período e cancelamento sem persistir dados
+	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_checkin.py
+
+test-certificates: ## testes unitários e PostgreSQL isolado dentro do pod
+	kubectl -n $(NS) exec -i deploy/certificates -- python - < services/certificates/test_certificates.py
+
+test-registration: ## testes unitários de confirmação, pagamento e FIFO
+	cd services/registration && corepack yarn test
 
 test-registration-snapshots: ## proteção contra snapshots antigos sem deixar dados de teste
 	kubectl -n $(NS) exec -i deploy/registration -- node - < services/registration/test-snapshots.cjs
+
+test-catalog-cqrs: ## isolamento entre modelos de comandos e consultas, sem dados persistentes
+	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_cqrs.py
 
 test-catalog-events: ## verifica eventos do catálogo no RabbitMQ
 	kubectl -n $(NS) exec -i deploy/catalog-service -- python - < services/catalog-service/test_events.py
@@ -46,6 +79,9 @@ dashboard:     ## dashboard do Traefik em http://localhost:9000/dashboard/
 rabbitmq-ui:   ## management do RabbitMQ em http://localhost:15672 (credenciais em infra/k8s/secrets/rabbitmq.env)
 	kubectl -n $(NS) port-forward svc/rabbitmq 15672:15672
 
+mailpit-ui:    ## caixa de e-mails de demonstração em http://localhost:8025
+	kubectl -n $(NS) port-forward svc/mailpit 8025:8025
+
 psql:          ## psql como superusuário
 	kubectl -n $(NS) exec -it statefulset/postgres -- psql -U postgres
 
@@ -53,7 +89,7 @@ db-bootstrap:  ## recria bancos/usuários que faltarem (ao adicionar um serviço
 	kubectl -n $(NS) exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 
 logs:          ## logs de todas as réplicas de um serviço: make logs s=identity
-	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, traefik, postgres, rabbitmq, whoami)"; exit 1; }
+	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, checkin, certificates, reports, notification, mailpit, couchdb, traefik, postgres, rabbitmq, whoami)"; exit 1; }
 	kubectl -n $(NS) logs -f -l app=$(s) --all-containers --prefix --max-log-requests 10
 
 status:

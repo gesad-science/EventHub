@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import settings
 from app.database import Base, engine, SessionLocal
 from app.models import Event, Activity
+from app.catalog_projection import backfill_read_model
 from app.seats_projection import consume_seats, migrate_seats
 from app.outbox import record_event
 from app.outbox import TRACEPARENT, relay, traceparent_context
@@ -21,9 +22,10 @@ from app.routers import activities, events, public
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Para evoluir o schema em produção, trocar por migrações Alembic.
-    Base.metadata.create_all(engine)
     migrate_seats()
+    Base.metadata.create_all(engine)
     with SessionLocal.begin() as db:
+        backfill_read_model(db)
         for event in db.query(Event).all():
             record_event(db, event, "updated")
         for activity in db.query(Activity).all():
