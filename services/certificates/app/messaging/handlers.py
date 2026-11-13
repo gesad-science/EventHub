@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.messaging.envelope import Envelope
-from app.models import CatalogTarget, RegistrationProjection
+from app.models import CatalogTarget, RegistrationProjection, UserProfile
 from app.repositories import UnitOfWork
 from app.services import UnitOfWorkFactory
 from app.utils import aware
@@ -117,15 +117,31 @@ class _RegistrationPayload(BaseModel):
 
 
 class RegistrationHandler(MessageHandler):
-    patterns = ("registration.confirmed", "registration.cancelled")
+    patterns = ("registration.confirmed", "registration.cancelled", "registration.updated")
 
     def handle(self, uow: UnitOfWork, envelope: Envelope) -> None:
         payload = _RegistrationPayload.model_validate(envelope.payload)
         uow.registrations.upsert(RegistrationProjection(
             id=payload.id, participant_id=payload.participantId,
             target_id=payload.activityId or payload.eventId,
-            status=envelope.type.removeprefix("registration."), source_occurred_at=envelope.occurredAt,
+            status=payload.status, source_occurred_at=envelope.occurredAt,
         ))
+
+
+class ProfilePayload(BaseModel):
+    id: uuid.UUID
+    name: str = Field(min_length=2, max_length=200)
+    email: str = Field(min_length=3, max_length=320)
+    updatedAt: AwareDatetime
+
+
+class ProfileHandler(MessageHandler):
+    patterns = ("identity.user.updated",)
+
+    def handle(self, uow: UnitOfWork, envelope: Envelope) -> None:
+        profile = ProfilePayload.model_validate(envelope.payload)
+        uow.profiles.upsert(UserProfile(
+            id=profile.id, name=profile.name, email=profile.email, source_updated_at=profile.updatedAt))
 
 
 class MessageDispatcher:
@@ -153,5 +169,4 @@ class MessageDispatcher:
 
 
 def default_handlers() -> list[MessageHandler]:
-    return [CatalogTargetHandler(), AttendanceHandler(), RegistrationHandler()]
-
+    return [CatalogTargetHandler(), AttendanceHandler(), RegistrationHandler(), ProfileHandler()]

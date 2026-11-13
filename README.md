@@ -79,7 +79,7 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
 | registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
-| certificates | Python / FastAPI | emissão RF10 com presença e conclusão, PNG e validação pública |
+| certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -195,29 +195,37 @@ Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o n
 
 Detalhes em [`services/certificates/README.md`](services/certificates/README.md). OpenAPI em `/certificates/docs`.
 
-- `POST /api/v1/certificates` (organizer/staff) `{ participantId, participantName, targetId }`: emite o certificado
+- `POST /api/v1/certificates` (organizer/staff) `{ participantId, targetId }`: emite o certificado
   e gera a imagem PNG com o nome e um código de autenticação (`EH-XXXX-XXXX-XXXX`). Repetir devolve o mesmo certificado.
+- `GET /api/v1/certificates/targets` e `/targets/{targetId}/participants`: destinos da organização e participantes com inscrição confirmada e presença nesse destino.
 - `GET /api/v1/certificates/me`, `/managed`, `/{id}` e `/{id}/image`: consultas do participante e da organização.
+- `DELETE /api/v1/certificates/{id}`: organizer/staff da organização remove o certificado,
+  invalida seu código e libera nova emissão com outro ID e código, mantendo inscrição e presença.
 - `GET /api/v1/public/certificates/validate/{code}` (público): `{ "valid": true | false }`.
 
-RN06: só emite depois do término da atividade, com o evento publicado e presença registrada
+Emissão: exige inscrição confirmada, evento publicado e presença registrada
 (`attendance.checked_in`, publicado pelo Checkin). O deployment usa
 `ELIGIBILITY_MODE=attendance`: inscrição confirmada não substitui presença no
 fluxo RF10. O modo `registration` é apenas uma alternativa de demonstração e
 não deve ser habilitado para validar a regra de presença.
+A emissão é permitida antes do término do evento/atividade, por decisão funcional;
+o término não é mais uma condição de elegibilidade.
 RN07: organizador só emite e lê certificados da própria organização.
-O serviço mantém uma cópia local das atividades (`catalog.*`) e publica `certificate.issued` via outbox.
+O serviço mantém projeções locais de destinos, inscrições, presenças e perfis do Identity
+(`identity.user.updated`), sem acessar bancos de outros serviços, e publica `certificate.issued` via outbox.
 
-Na interface do organizador, use **Certificados → Emitir certificado** e informe
-ID e nome do participante e ID do evento/atividade. Inelegibilidade mostra os
-motivos na tela. O participante consulta e baixa o PNG em **Meus certificados**.
+Na interface do organizador, use **Certificados → Emitir certificado** e selecione
+o evento, opcionalmente uma atividade, e o participante pelo nome/e-mail. Não é necessário
+digitar IDs; o backend obtém o nome do Identity. As listas de inscritos também oferecem
+o botão **Certificado** por participante. Inelegibilidade mostra os motivos na tela.
+O participante consulta e baixa o PNG em **Meus certificados**.
 
 Num cluster que já existia, `make up` cria o banco `certificates` (a senha nova é acrescentada a
 `infra/k8s/secrets/postgres.env` pelo `gen-secrets.sh`), o deployment e as rotas do gateway.
 Atualizar apenas o frontend sem aplicar a infraestrutura deixa essas rotas em 404.
 Depois de `make up`, `GET /health/certificates` deve retornar 200. Execute
 `make test-certificates` para testar regras e PostgreSQL, e `make smoke-certificates`
-para testar emissão, recusa por falta de presença/conclusão, PNG e validação pelo
+para testar emissão antes do término, recusa por falta de presença, PNG e validação pelo
 gateway. O smoke simula somente o check-in do participante criado pelo próprio teste;
 não implementa Checkin nem altera presenças de outros participantes.
 

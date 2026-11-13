@@ -19,6 +19,24 @@ afterEach(() => {
 })
 
 describe("certificados HTTP", () => {
+  it("distingue emissão nova de certificado já existente pelo status HTTP", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(reply(certificate, 201))
+      .mockResolvedValueOnce(reply(certificate, 200))
+    vi.stubGlobal("fetch", fetch)
+    const input = { participantId: "participant-id", targetId: "activity-id" }
+    expect((await certificateService.issue(input)).created).toBe(true)
+    expect((await certificateService.issue(input)).created).toBe(false)
+  })
+  it("remove pela API real e propaga recusa de autorização", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(reply({ detail: "Certificado não encontrado." }, 404))
+    vi.stubGlobal("fetch", fetch)
+    await certificateService.remove("cert-id")
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/certificates/cert-id")
+    expect(fetch.mock.calls[0][1].method).toBe("DELETE")
+    await expect(certificateService.remove("missing")).rejects.toMatchObject({ status: 404 })
+  })
+
   it("emite pela API real e apresenta os motivos de inelegibilidade", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(reply(certificate, 201))
@@ -27,7 +45,7 @@ describe("certificados HTTP", () => {
         errors: ["A atividade ainda não terminou.", "O participante não tem presença registrada."],
       }, 409))
     vi.stubGlobal("fetch", fetch)
-    const input = { participantId: "participant-id", participantName: "Ana Souza", targetId: "activity-id" }
+    const input = { participantId: "participant-id", targetId: "activity-id" }
     expect((await certificateService.issue(input)).code).toBe(certificate.code)
     expect(fetch.mock.calls[0][0]).toBe("/api/v1/certificates")
     expect(fetch.mock.calls[0][1].method).toBe("POST")
@@ -36,6 +54,19 @@ describe("certificados HTTP", () => {
       status: 409,
       message: "Participante não elegível para o certificado.: A atividade ainda não terminou.; O participante não tem presença registrada.",
     })
+
+  })
+
+  it("consulta eventos e usuários inscritos com presença para os dropdowns", async () => {
+    const target = { id: "event-1", eventId: "event-1", kind: "event", title: "Congresso", endsAt: "2026-11-12T15:00:00Z", status: "PUBLISHED" }
+    const person = { id: "participant-1", name: "Ana", email: "ana@example.com" }
+    const fetch = vi.fn().mockResolvedValueOnce(reply([target])).mockResolvedValueOnce(reply([person]))
+    vi.stubGlobal("fetch", fetch)
+    expect(await certificateService.targets()).toEqual([target])
+    expect(await certificateService.participants("event-1")).toEqual([person])
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([
+      "/api/v1/certificates/targets", "/api/v1/certificates/targets/event-1/participants",
+    ])
   })
 
   it("lista os certificados do participante com token e converte o DTO", async () => {

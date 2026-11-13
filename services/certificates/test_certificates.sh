@@ -13,7 +13,7 @@ GW="${GATEWAY_URL:-http://$(minikube -p "${MINIKUBE_PROFILE:-eventhub}" ip):3008
 GW="${GW%/}"
 ORGANIZER_EMAIL="${CERTIFICATES_ORGANIZER_EMAIL:-organizer@eventhub.local}"
 ORGANIZER_PASSWORD="${CERTIFICATES_ORGANIZER_PASSWORD:-eventhub-demo}"
-ACTIVITY_SECONDS="${ACTIVITY_SECONDS:-20}"   # a atividade de teste termina daqui a N segundos
+ACTIVITY_SECONDS="${ACTIVITY_SECONDS:-3600}"   # a atividade permanece em andamento durante a emissão
 PASSWORD="senha-forte-123"
 RUN="$(date +%s)-$RANDOM"
 fail=0
@@ -95,10 +95,9 @@ event_id="$(field id)"
 http POST "/api/v1/events/$event_id/activities" "$org_token" "{\"title\":\"Oficina de certificados $RUN\",\"starts_at\":\"$(iso_in -1800)\",\"ends_at\":\"$(iso_in "$ACTIVITY_SECONDS")\"}"
 require "criação da atividade" 201
 activity_id="$(field id)"
-activity_ends_at=$(( $(date +%s) + ACTIVITY_SECONDS ))
 http POST "/api/v1/events/$event_id/publish" "$org_token"; require "publicação do evento" 200
 
-issue_body() { echo "{\"participantId\":\"$1\",\"participantName\":\"$2\",\"targetId\":\"$activity_id\"}"; }
+issue_body() { echo "{\"participantId\":\"$1\",\"targetId\":\"$activity_id\"}"; }
 
 # ---------- sincronização Catalog → RabbitMQ → Certificates ----------
 for _ in $(seq 1 30); do
@@ -106,8 +105,7 @@ for _ in $(seq 1 30); do
   [[ "$STATUS" == 503 ]] || break
   sleep 1
 done
-check "atividade sincronizada pelo broker; emissão antes do fim é recusada" 409
-body_has "ainda não terminou" && ok "motivo RN06: atividade em andamento" || bad "motivo 'ainda não terminou' ausente"
+check "atividade sincronizada pelo broker; emissão sem presença é recusada" 409
 body_has "presença" && ok "motivo RN06: sem presença" || bad "motivo 'presença' ausente"
 
 http POST /api/v1/certificates "$alice_token" "$(issue_body "$alice_id" "$alice_name")"
@@ -126,6 +124,12 @@ connection = pika.BlockingConnection(pika.ConnectionParameters(
 channel = connection.channel()
 channel.confirm_delivery()
 now = datetime.now(timezone.utc).isoformat()
+channel.basic_publish("eventhub.events", "registration.confirmed", json.dumps({
+    "eventId": str(uuid.uuid4()), "type": "registration.confirmed", "version": 1, "occurredAt": now,
+    "traceparent": None,
+    "payload": {"id": str(uuid.uuid4()), "participantId": participant, "eventId": event,
+                "activityId": activity, "status": "confirmed"},
+}).encode(), pika.BasicProperties(content_type="application/json", delivery_mode=2))
 channel.basic_publish("eventhub.events", "attendance.checked_in", json.dumps({
     "eventId": str(uuid.uuid4()), "type": "attendance.checked_in", "version": 1, "occurredAt": now,
     "traceparent": None,
@@ -135,13 +139,9 @@ connection.close()
 PY
 ok "check-in da participante publicado em attendance.checked_in"
 
-echo "aguardando o fim da atividade..."
-while (( $(date +%s) < activity_ends_at + 2 )); do sleep 1; done
-
-# ---------- RN06 depois do fim ----------
+# ---------- RN06 durante a atividade ----------
 http POST /api/v1/certificates "$org_token" "$(issue_body "$bruno_id" "Bruno")"
 check "participante sem presença continua inelegível" 409
-body_has "ainda não terminou" && bad "atividade deveria constar como encerrada" || ok "atividade já encerrada"
 
 # ---------- emissão ----------
 for _ in $(seq 1 15); do  # o check-in pode ainda estar a caminho
@@ -149,7 +149,7 @@ for _ in $(seq 1 15); do  # o check-in pode ainda estar a caminho
   [[ "$STATUS" == 409 ]] || break
   sleep 1
 done
-require "emissão do certificado" 201
+require "emissão do certificado antes do término" 201
 cert_id="$(field id)"; code="$(field code)"; image_url="$(field imageUrl)"; validation_url="$(field validationUrl)"
 [[ "$(field participantName)" == "$alice_name" ]] && ok "nome da participante no certificado" || bad "nome divergente"
 [[ "$code" =~ ^EH-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$ ]] && ok "código de autenticação $code" || bad "código mal formado: $code"
@@ -210,6 +210,24 @@ PY
   sleep 1
 done
 [[ "$published" == yes ]] && ok "certificate.issued publicado no RabbitMQ (outbox)" || bad "certificate.issued não publicado"
+
+# ---------- remoção e reemissão ----------
+http DELETE "/api/v1/certificates/$cert_id"; check "remoção sem token" 401
+http DELETE "/api/v1/certificates/$cert_id" "$alice_token"; check "participante não remove certificado" 403
+http DELETE "/api/v1/certificates/$cert_id" "$other_org_token"; check "outra organização não remove certificado" 404
+http DELETE "/api/v1/certificates/$cert_id" "$org_token"; require "organizador remove certificado" 204
+http GET "/api/v1/certificates/$cert_id" "$alice_token"; check "certificado removido não pode ser consultado" 404
+http GET "$image_url" "$alice_token"; check "imagem removida não pode ser baixada" 404
+http GET "$validation_url"; check "consulta de código removido" 200
+[[ "$(field valid)" == false ]] && ok "código removido fica inválido" || bad "código removido continua válido"
+http GET /api/v1/certificates/me "$alice_token"; check "consulta após remoção" 200
+body_has "$cert_id" && bad "certificado removido aparece em /me" || ok "certificado removido sai da lista"
+http POST /api/v1/certificates "$org_token" "$(issue_body "$alice_id")"
+require "reemissão para o mesmo participante e destino" 201
+[[ "$(field id)" != "$cert_id" && "$(field code)" != "$code" ]] \
+  && ok "reemissão gera outro ID e código" || bad "reemissão reutilizou o certificado removido"
+http GET "$validation_url"
+[[ "$(field valid)" == false ]] && ok "reemissão não revalida o código antigo" || bad "código antigo revalidado"
 
 # ---------- limpeza ----------
 http POST "/api/v1/events/$event_id/cancel" "$org_token" '{"reason":"Fim do teste de certificados"}'

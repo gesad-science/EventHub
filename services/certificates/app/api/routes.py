@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.actor import Actor
 from app.api.deps import container, current_actor
-from app.api.schemas import CertificateOut, IssueCertificateIn, ValidationOut
+from app.api.schemas import CertificateOut, IssueCertificateIn, ValidationOut, CertificateTargetOut, CertificateCandidateOut
 from app.container import Container
 from app.services import IssueCertificateCommand
 
@@ -24,8 +24,7 @@ public = APIRouter(prefix="/api/v1/public/certificates", tags=["Certificados —
 def issue_certificate(body: IssueCertificateIn, actor: Actor = Depends(current_actor),
                       c: Container = Depends(container)):
     result = c.issue.execute(actor, IssueCertificateCommand(
-        participant_id=body.participant_id, participant_name=body.participant_name,
-        target_id=body.target_id))
+        participant_id=body.participant_id, target_id=body.target_id))
     dto = CertificateOut.from_entity(result.certificate)
     return JSONResponse(dto.model_dump(mode="json", by_alias=True),
                         status_code=201 if result.created else 200,
@@ -41,6 +40,27 @@ def list_mine(actor: Actor = Depends(current_actor), c: Container = Depends(cont
             summary="Certificados emitidos pela organização do organizador")
 def list_managed(actor: Actor = Depends(current_actor), c: Container = Depends(container)):
     return [CertificateOut.from_entity(item) for item in c.queries.list_managed(actor)]
+
+
+@router.get("/targets", response_model=list[CertificateTargetOut], responses={403: PROBLEM},
+            summary="Eventos e atividades da organização para emissão")
+def targets(actor: Actor = Depends(current_actor), c: Container = Depends(container)):
+    return [CertificateTargetOut.model_validate(item) for item in c.queries.targets(actor)]
+
+
+@router.get("/targets/{target_id}/participants", response_model=list[CertificateCandidateOut],
+            responses={403: PROBLEM, 404: PROBLEM},
+            summary="Usuários do Identity com inscrição confirmada e check-in neste destino")
+def candidates(target_id: uuid.UUID, actor: Actor = Depends(current_actor), c: Container = Depends(container)):
+    return [CertificateCandidateOut.model_validate(item) for item in c.queries.candidates(actor, target_id)]
+
+
+@router.delete("/{certificate_id}", status_code=204, responses={403: PROBLEM, 404: PROBLEM},
+               summary="Remove o certificado e permite uma nova emissão")
+def delete_certificate(certificate_id: uuid.UUID, actor: Actor = Depends(current_actor),
+                       c: Container = Depends(container)):
+    c.delete.execute(actor, certificate_id)
+    return Response(status_code=204)
 
 
 @router.get("/{certificate_id}", response_model=CertificateOut, responses={404: PROBLEM},

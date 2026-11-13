@@ -29,6 +29,7 @@ import {
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { services } from "@/app/config/services"
+import { CertificateButton } from "@/components/certificate-button"
 import type { Event } from "@/types/domain"
 import {
   Badge,
@@ -784,6 +785,7 @@ function RegistrationTable() {
                   <th>Evento ou atividade</th>
                   <th>Status</th>
                   <th>Presença</th>
+                  <th>Certificado</th>
                 </tr>
               </thead>
               <tbody>
@@ -814,6 +816,11 @@ function RegistrationTable() {
                             Pendente
                           </span>
                         )}
+                      </td>
+                      <td className="p-3">
+                        <CertificateButton participantId={registration.participantId}
+                          targetId={registration.activityId ?? registration.eventId}
+                          enabled={registration.status === "confirmed" && !!registration.checkedIn} />
                       </td>
                     </tr>
                   ))}
@@ -901,57 +908,116 @@ export function PaymentsPage() {
 
 export function OrganizerCertificatesPage() {
   const [issuing, setIssuing] = useState(false)
+  const [removingId, setRemovingId] = useState<string | null>(null)
   const [participantId, setParticipantId] = useState("")
-  const [participantName, setParticipantName] = useState("")
-  const [targetId, setTargetId] = useState("")
+  const [eventId, setEventId] = useState("")
+  const [activityId, setActivityId] = useState("")
+  const targetId = activityId || eventId
   const client = useQueryClient()
   const toast = useToast()
+  const remove = useMutation({
+    mutationFn: services.certificate.remove,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["certificates"] })
+      setRemovingId(null)
+      toast("Certificado removido. Uma nova emissão pode ser solicitada.")
+    },
+    onError: (error) => toast(error.message, "error"),
+  })
   const issue = useMutation({
     mutationFn: () => services.certificate.issue({
-      participantId: participantId.trim(), participantName: participantName.trim(), targetId: targetId.trim(),
+      participantId, targetId,
     }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       void client.invalidateQueries({ queryKey: ["certificates"] })
       setIssuing(false)
       setParticipantId("")
-      setParticipantName("")
-      setTargetId("")
-      toast("Certificado emitido")
+      setEventId("")
+      setActivityId("")
+      toast(result.created ? "Certificado emitido" : "Já existe um certificado emitido para este participante neste evento ou atividade.")
     },
+    onError: (error) => toast(error.message, "error"),
   })
   const query = useQuery({
     queryKey: ["certificates", "all"],
     queryFn: services.certificate.listAll,
   })
+  const targets = useQuery({
+    queryKey: ["certificates", "targets"], queryFn: services.certificate.targets, enabled: issuing,
+  })
+  const participants = useQuery({
+    queryKey: ["certificate-participants", targetId],
+    queryFn: () => services.certificate.participants(targetId),
+    enabled: issuing && !!targetId,
+    refetchInterval: 3000,
+  })
+  const selectedParticipant = participants.data?.find(item => item.id === participantId)
   return (
     <>
       <PageHeader
         eyebrow="Elegibilidade"
         title="Certificados"
-        description="Acompanhe emissão e impedimentos conforme presença e conclusão."
+        description="Acompanhe emissão e impedimentos conforme inscrição e presença."
         action={<Button onClick={() => { issue.reset(); setIssuing(true) }}><Plus className="size-4" /> Emitir certificado</Button>}
       />
+      {removingId && (
+        <Modal open title="Remover certificado" onClose={() => { if (!remove.isPending) setRemovingId(null) }}>
+          <p className="text-sm text-[#667289]">
+            O certificado e seu código deixarão de ser válidos. O participante poderá receber
+            um novo certificado se continuar atendendo às regras de inscrição e presença.
+          </p>
+          <div className="mt-5 flex justify-end gap-3">
+            <Button variant="secondary" disabled={remove.isPending} onClick={() => setRemovingId(null)}>Cancelar</Button>
+            <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(removingId)}>
+              {remove.isPending ? "Removendo..." : "Confirmar remoção"}
+            </Button>
+          </div>
+        </Modal>
+      )}
       {issuing && (
         <Modal open={issuing} title="Emitir certificado" onClose={() => setIssuing(false)}>
           <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); issue.mutate() }}>
             <p className="text-sm text-[#748096]">
-              Informe o participante e o evento ou atividade da sua organização.
-              A emissão exige presença registrada e término do evento ou atividade.
+              Selecione o evento e um participante inscrito com check-in confirmado.
+              A emissão exige inscrição confirmada e presença registrada, mesmo antes do término.
             </p>
             <label className="grid gap-1.5 text-sm font-semibold">
-              ID do participante
-              <Input value={participantId} onChange={(event) => setParticipantId(event.target.value)} required />
+              Evento
+              <Select value={eventId} disabled={targets.isLoading || !!targets.error} required
+                onChange={(event) => { setEventId(event.target.value); setActivityId(""); setParticipantId(""); issue.reset() }}>
+                <option value="">Selecione um evento</option>
+                {targets.data?.filter(item => item.kind === "event").map(item =>
+                  <option key={item.id} value={item.id}>{item.title}</option>)}
+              </Select>
             </label>
             <label className="grid gap-1.5 text-sm font-semibold">
-              Nome do participante
-              <Input value={participantName} onChange={(event) => setParticipantName(event.target.value)} minLength={2} maxLength={120} required />
+              Atividade (opcional)
+              <Select value={activityId} disabled={!eventId}
+                onChange={(event) => { setActivityId(event.target.value); setParticipantId(""); issue.reset() }}>
+                <option value="">Certificado do evento</option>
+                {targets.data?.filter(item => item.kind === "activity" && item.eventId === eventId).map(item =>
+                  <option key={item.id} value={item.id}>{item.title}</option>)}
+              </Select>
             </label>
             <label className="grid gap-1.5 text-sm font-semibold">
-              ID do evento ou atividade
-              <Input value={targetId} onChange={(event) => setTargetId(event.target.value)} required />
+              Participante
+              <Select value={selectedParticipant ? participantId : ""} required
+                disabled={!targetId || participants.isLoading || !!participants.error}
+                onChange={(event) => { setParticipantId(event.target.value); issue.reset() }}>
+                <option value="">Selecione um participante</option>
+                {participants.data?.map(item =>
+                  <option key={item.id} value={item.id}>{item.name} — {item.email}</option>)}
+              </Select>
             </label>
-            {issue.error && <ErrorState error={issue.error} />}
-            <Button type="submit" disabled={issue.isPending}>{issue.isPending ? "Emitindo..." : "Emitir"}</Button>
+            {targets.isLoading && <LoadingState />}
+            {targets.error && <ErrorState error={targets.error} />}
+            {targetId && participants.isLoading && <LoadingState />}
+            {participants.error && <ErrorState error={participants.error} />}
+            {targetId && participants.isSuccess && !participants.data.length &&
+              <p role="status" className="text-sm text-[#748096]">Nenhum participante com inscrição confirmada e check-in neste destino.</p>}
+            <Button type="submit" disabled={issue.isPending || !selectedParticipant || !!participants.error || !!targets.error}>
+              {issue.isPending ? "Emitindo..." : "Emitir"}
+            </Button>
           </form>
         </Modal>
       )}
@@ -960,7 +1026,7 @@ export function OrganizerCertificatesPage() {
       ) : query.error ? (
         <ErrorState error={query.error} />
       ) : !query.data?.length ? (
-        <EmptyState title="Nenhum certificado emitido" description="Emita certificados para participantes com presença registrada após o término do evento ou atividade." />
+        <EmptyState title="Nenhum certificado emitido" description="Emita certificados para participantes com inscrição confirmada e presença registrada." />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {query.data?.map((item) => (
@@ -980,6 +1046,9 @@ export function OrganizerCertificatesPage() {
               {item.code && (
                 <p className="mt-1 font-mono text-xs text-[#7a8699]">{item.code}</p>
               )}
+              <Button className="mt-4" variant="danger" onClick={() => setRemovingId(item.id)}>
+                Remover certificado
+              </Button>
               {item.reason && (
                 <p className="mt-3 rounded-lg bg-slate-50 p-2 text-xs text-[#677389]">
                   {item.reason}

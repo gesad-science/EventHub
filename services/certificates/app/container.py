@@ -15,7 +15,7 @@ from app.messaging.envelope import OutboxWriter
 from app.messaging.handlers import MessageDispatcher, default_handlers
 from app.rendering import PillowCertificateRenderer
 from app.repositories import SqlUnitOfWork
-from app.services import CertificateQueryService, IssueCertificateService, ValidateCertificateService
+from app.services import CertificateQueryService, DeleteCertificateService, IssueCertificateService, ValidateCertificateService
 
 
 @dataclass
@@ -26,6 +26,7 @@ class Container:
     queries: CertificateQueryService
     validation: ValidateCertificateService
     dispatcher: MessageDispatcher
+    delete: DeleteCertificateService
     workers: list = field(default_factory=list)
 
     @classmethod
@@ -48,6 +49,7 @@ class Container:
             queries=CertificateQueryService(uow_factory),
             validation=ValidateCertificateService(uow_factory, codes),
             dispatcher=dispatcher,
+            delete=DeleteCertificateService(uow_factory, OutboxWriter()),
         )
         if settings.messaging_enabled:
             connections = RabbitConnectionFactory(settings)

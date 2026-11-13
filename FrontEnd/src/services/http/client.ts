@@ -1,7 +1,7 @@
 import { config } from "@/app/config/env"
 import { ServiceError } from "@/services/contracts"
 
-async function send(path: string, init?: RequestInit): Promise<Response> {
+export async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), config.apiTimeout)
   try {
@@ -47,10 +47,10 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await send(path, init)
+  const response = await requestResponse(path, init)
   return response.status === 204 ? undefined as T : response.json()
 }
 
 export async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
-  return (await send(path, init)).blob()
+  return (await requestResponse(path, init)).blob()
 }

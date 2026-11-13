@@ -81,17 +81,26 @@ necessário servir o build e configurar um proxy reverso equivalente. Definir
 
 ## Certificados (RF10)
 
-Na área do organizador, abra **Certificados → Emitir certificado**. Informe ID
-e nome do participante e ID do evento ou atividade da sua organização. O backend
-aceita a emissão somente após o término e com presença registrada. Uma tentativa
+Na área do organizador, abra **Certificados → Emitir certificado**. Selecione o
+evento da sua organização, opcionalmente uma atividade, e o participante pelo
+nome/e-mail. A lista inclui apenas inscrições confirmadas com presença no destino
+selecionado. Nenhum ID ou nome é digitado: o backend usa o perfil do Identity.
+O botão **Certificado** nas listas de inscritos também permite emitir por participante.
+O backend aceita a emissão com inscrição confirmada e presença registrada, mesmo antes do término. Uma tentativa
 inelegível mostra os motivos no formulário; repetir a emissão retorna o mesmo
 certificado. O participante encontra o resultado em **Meus certificados** e
 pode baixar a imagem PNG com código de validação.
+Ao clicar em **Certificado** nas listas de inscritos, a notificação distingue uma
+nova emissão (`201`) de um certificado já existente (`200`), sem criar duplicatas.
+
+Nos cartões da área do organizador, **Remover certificado** abre uma confirmação.
+A remoção invalida o código antigo e permite emitir novamente para o mesmo participante,
+desde que mantenha inscrição confirmada e check-in.
 
 A presença chega pelo evento `attendance.checked_in` publicado pelo Checkin.
 Não há aprovação fictícia no frontend. `make smoke-checkin` testa o fluxo real
-de inscrição, presença e certificado após conclusão. `make smoke-certificates`
-mantém um teste isolado do contrato, com presença publicada pelo próprio teste.
+de inscrição, presença e certificado antes do término. `make smoke-certificates`
+mantém um teste isolado do contrato, com inscrição e presença publicadas pelo próprio teste.
 
 ## Check-in
 

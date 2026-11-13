@@ -27,7 +27,7 @@ smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
 smoke-registration: ## 200/50 vagas, confirmação pelo broker, FIFO, pagamentos e cascata
 	node scripts/test-registrations.mjs
 
-smoke-certificates: ## emissão com presença e conclusão, download e validação pelo gateway
+smoke-certificates: ## emissão com presença antes do término, download e validação pelo gateway
 	NAMESPACE=$(NS) bash services/certificates/test_certificates.sh
 
 smoke-checkin: ## evento e atividade, nomes/e-mails, duplicatas, recusa e certificado com presença real

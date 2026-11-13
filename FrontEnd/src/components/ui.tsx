@@ -229,18 +229,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const add = (message: string, tone: Toast["tone"] = "success") => {
     const item = { id: Date.now(), message, tone }
     setToasts((old) => [...old, item])
-    setTimeout(
-      () => setToasts((old) => old.filter((toast) => toast.id !== item.id)),
-      3500,
-    )
+    if (tone === "success") {
+      setTimeout(
+        () => setToasts((old) => old.filter((toast) => toast.id !== item.id)),
+        3500,
+      )
+    }
   }
   return (
     <ToastContext.Provider value={add}>
       {children}
-      <div className="fixed bottom-5 right-5 z-[100] grid gap-2">
+      <div className="fixed inset-x-4 top-5 z-[100] grid justify-items-end gap-2 sm:left-auto sm:right-5">
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.tone === "error" ? "alert" : "status"}
             className={cx(
               "flex max-w-sm items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xl",
               toast.tone === "success"
@@ -256,6 +259,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             />
             {toast.message}
             <button
+              type="button"
+              className="shrink-0 rounded p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
               aria-label="Fechar"
               onClick={() =>
                 setToasts((old) => old.filter((item) => item.id !== toast.id))

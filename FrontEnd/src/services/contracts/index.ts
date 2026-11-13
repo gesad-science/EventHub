@@ -79,7 +79,10 @@ export interface CheckinService {
 }
 
 export interface CertificateService {
-  issue(input: { participantId: string; participantName: string; targetId: string }): Promise<Certificate>
+  remove(id: string): Promise<void>
+  issue(input: { participantId: string; targetId: string }): Promise<Certificate & { created: boolean }>
+  targets(): Promise<Array<{ id: string; eventId: string; kind: "event" | "activity"; title: string; endsAt: string; status: string }>>
+  participants(targetId: string): Promise<Array<{ id: string; name: string; email: string }>>
   listMine(): Promise<Certificate[]>
   listAll(): Promise<Certificate[]>
   get(id: string): Promise<Certificate>

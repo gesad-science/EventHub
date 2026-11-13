@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, useParams } from "react-router"
 import { services } from "@/app/config/services"
+import { CertificateButton } from "@/components/certificate-button"
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, PageHeader, SearchInput } from "@/components/ui"
 
 export function TargetCheckinPage() {
@@ -44,10 +45,15 @@ export function TargetCheckinPage() {
                           item.checkinStatus === "rejected" ? <span role="alert" className="text-rose-700">{item.reason || "Check-in recusado pelo catálogo."}</span> : "Não registrada"}
                     </td>
                     <td className="p-3">
-                      <Button disabled={checkin.isPending || item.status !== "confirmed" || ["confirmed", "pending"].includes(item.checkinStatus)}
-                        onClick={() => checkin.mutate(item.registrationId)}>
-                        {item.checkinStatus === "confirmed" ? "Já registrado" : item.checkinStatus === "pending" ? "Validando…" : "Check-in"}
-                      </Button>
+                      <div className="flex items-start gap-3">
+                        <Button className="shrink-0 whitespace-nowrap"
+                          disabled={checkin.isPending || item.status !== "confirmed" || ["confirmed", "pending"].includes(item.checkinStatus)}
+                          onClick={() => checkin.mutate(item.registrationId)}>
+                          {item.checkinStatus === "confirmed" ? "Já registrado" : item.checkinStatus === "pending" ? "Validando…" : "Check-in"}
+                        </Button>
+                        <CertificateButton participantId={item.participantId} targetId={item.targetId}
+                          enabled={item.status === "confirmed" && item.checkinStatus === "confirmed"} />
+                      </div>
                     </td>
                   </tr>
                 ))}

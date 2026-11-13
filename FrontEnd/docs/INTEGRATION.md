@@ -35,9 +35,14 @@ removidos. Payment ainda não está implementado: inscrições pagas ficam pende
 até expirar. Certificates é real: o participante lista e baixa a imagem PNG
 (`/api/v1/certificates/me` e `/{id}/image`) e o organizador lista os da organização
 (`/managed`). Na tela **Certificados** do organizador, **Emitir certificado**
-envia `POST /api/v1/certificates`, informando ID e nome do participante e o ID do
-evento/atividade. Os motivos de inelegibilidade retornados pelo backend ficam
-visíveis no formulário. A emissão exige presença registrada e conclusão; o
+consulta `/targets` e `/targets/{targetId}/participants` e oferece seletores de evento,
+atividade opcional e participante (nome/e-mail). O último seletor inclui apenas
+inscritos confirmados com check-in no destino. Não há entrada manual de IDs.
+O `POST /api/v1/certificates` envia apenas `participantId` e `targetId`; o nome vem
+da projeção do Identity no backend, alimentada por `identity.user.updated`.
+O botão **Certificado** também aparece por participante nas listas de inscritos.
+Os motivos de inelegibilidade ficam visíveis no formulário ou na linha.
+A emissão exige inscrição confirmada e presença registrada, mas não exige aguardar o término; o
 frontend não aprova nem simula elegibilidade.
 Checkin também é real: as listas de eventos e atividades abrem
 `/organizador/checkin/:targetId`, consultando o roster por destino com nome,

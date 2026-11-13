@@ -244,24 +244,28 @@ try {
   await concurrentCheckin(activityRegistration.id);
   console.log('ok: 24 pedidos simultâneos por destino com três réplicas; presenças independentes e idempotentes');
 
-  const issueBody = { participantId: ana.id, participantName: ana.name, targetId: activity.id };
-  await expect(409, 'POST', '/api/v1/certificates', issueBody, organizer);
-  const end = Date.now() + 5000;
-  await expect(200, 'PATCH', `/api/v1/activities/${activity.id}`, { ends_at: new Date(end).toISOString() }, organizer);
-  await pause(Math.max(0, end - Date.now() + 1000));
+  await until(async () => {
+    const targets = await expect(200, 'GET', '/api/v1/certificates/targets', undefined, organizer);
+    if (!targets.some(item => item.id === event.id)) return false;
+    const candidates = await expect(200, 'GET', `/api/v1/certificates/targets/${activity.id}/participants`, undefined, organizer);
+    return candidates.some(item => item.id === ana.id && item.name === ana.name && item.email === ana.email)
+      && !candidates.some(item => item.id === bruno.id);
+  }, 'dropdowns com dados do Identity e somente inscritos com check-in');
+  const issueBody = { participantId: ana.id, targetId: activity.id };
   let certificate;
   await until(async () => {
     const result = await http('POST', '/api/v1/certificates', issueBody, organizer);
     if ([409, 503].includes(result.status)) return false;
     assert.equal(result.status, 201, JSON.stringify(result.data));
     certificate = result.data;
+    assert.equal(certificate.participantName, ana.name);
     return true;
-  }, 'certificado com presença real após conclusão');
+  }, 'certificado com presença real antes do término');
   assert.ok((await expect(200, 'GET', '/api/v1/certificates/me', undefined, ana.token)).some(item => item.id === certificate.id));
   await expect(409, 'POST', '/api/v1/certificates', {
-    participantId: bruno.id, participantName: bruno.name, targetId: activity.id,
+    participantId: bruno.id, targetId: activity.id,
   }, organizer);
-  console.log('ok: certificado após conclusão usa presença real; sem presença permanece inelegível');
+  console.log('ok: certificado antes do término usa presença real; sem presença permanece inelegível');
 
   const paid = await expect(201, 'POST', `/api/v1/events/${event.id}/activities`, {
     title: 'Pagamento pendente não permite presença', price: 10, capacity: 20,

@@ -13,7 +13,7 @@ from app.codes import CodeGenerator
 from app.eligibility import AllOf, EligibilityContext
 from app.errors import CatalogNotSynced, DuplicateCertificate, Forbidden, NotEligible, NotFound
 from app.messaging.envelope import OutboxWriter
-from app.models import Certificate
+from app.models import Certificate, CatalogTarget, UserProfile
 from app.rendering import CertificateContent, CertificateRenderer
 from app.repositories import UnitOfWork
 from app.utils import utcnow
@@ -26,7 +26,6 @@ CERTIFICATE_ISSUED = "certificate.issued"
 @dataclass(frozen=True)
 class IssueCertificateCommand:
     participant_id: uuid.UUID
-    participant_name: str
     target_id: uuid.UUID
 
 
@@ -107,19 +106,26 @@ class IssueCertificateService:
             event = uow.targets.get(target.event_id) if target.kind == "activity" else None
             now = self._clock()
             reasons = self._policy.reasons(EligibilityContext(uow, command.participant_id, target, event, now))
+            if not uow.registrations.has_confirmed(command.participant_id, target.id):
+                reason = "O participante não tem inscrição confirmada."
+                if reason not in reasons:
+                    reasons.append(reason)
             if reasons:
                 raise NotEligible("Participante não elegível para o certificado.", reasons)
+            profile = uow.profiles.get(command.participant_id)
+            if profile is None:
+                raise CatalogNotSynced("Perfil do participante ainda não sincronizado com o Identity. Tente novamente.")
 
             code = self._unique_code(uow)
             content = CertificateContent(
-                participant_name=command.participant_name, title=target.title, kind=target.kind,
+                participant_name=profile.name, title=target.title, kind=target.kind,
                 event_title=event.title if event else None, ended_at=target.ends_at, issued_at=now,
                 code=code, validation_url=self._public_base_url + validation_path(code),
             )
             image = self._renderer.render(content)
             certificate = Certificate(
                 id=uuid.uuid4(), code=code, participant_id=command.participant_id,
-                participant_name=command.participant_name, target_id=target.id, target_kind=target.kind,
+                participant_name=profile.name, target_id=target.id, target_kind=target.kind,
                 event_id=target.event_id, organization_id=target.organization_id, title=target.title,
                 event_title=content.event_title, target_ended_at=target.ends_at, issued_by=actor.id,
                 issued_at=now, image_png=image, image_sha256=hashlib.sha256(image).hexdigest(),
@@ -136,6 +142,22 @@ class IssueCertificateService:
         raise RuntimeError("Espaço de códigos esgotado")
 
 
+class DeleteCertificateService:
+    def __init__(self, uow_factory: UnitOfWorkFactory, outbox: OutboxWriter):
+        self._uow_factory = uow_factory
+        self._outbox = outbox
+
+    def execute(self, actor: Actor, certificate_id: uuid.UUID) -> None:
+        if not actor.is_manager:
+            raise Forbidden("Somente organizadores podem remover certificados.")
+        with self._uow_factory() as uow:
+            certificate = uow.certificates.remove(certificate_id, actor.org_id)
+            if certificate is None:
+                raise NotFound("Certificado não encontrado.")
+            uow.outbox.add(self._outbox.build(
+                "certificate.deleted", certificate.id, certificate_payload(certificate)))
+
+
 class CertificateQueryService:
     """Consultas com autorização: dono do certificado ou organizador da organização (RN07)."""
 
@@ -145,6 +167,21 @@ class CertificateQueryService:
     def list_mine(self, actor: Actor) -> list[Certificate]:
         with self._uow_factory() as uow:
             return uow.certificates.list_by_participant(actor.id)
+
+    def targets(self, actor: Actor) -> list[CatalogTarget]:
+        if not actor.is_manager:
+            raise Forbidden("Acesso restrito a organizadores.")
+        with self._uow_factory() as uow:
+            return uow.targets.list_managed(actor.org_id)
+
+    def candidates(self, actor: Actor, target_id: uuid.UUID) -> list[UserProfile]:
+        if not actor.is_manager:
+            raise Forbidden("Acesso restrito a organizadores.")
+        with self._uow_factory() as uow:
+            target = uow.targets.get(target_id)
+            if target is None or not actor.manages(target.organization_id):
+                raise NotFound("Evento ou atividade não encontrado.")
+            return uow.profiles.candidates(target.id)
 
     def list_managed(self, actor: Actor) -> list[Certificate]:
         if not actor.is_manager:

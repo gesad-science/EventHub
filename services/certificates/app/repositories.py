@@ -9,14 +9,14 @@ import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker, undefer
 
 from app.errors import DuplicateCertificate
 from app.models import (
-    Attendance, CatalogTarget, Certificate, OutboxEvent, ProcessedEvent, RegistrationProjection,
+    Attendance, CatalogTarget, Certificate, OutboxEvent, ProcessedEvent, RegistrationProjection, UserProfile,
 )
 
 TERMINAL_TARGET_STATUSES = frozenset({"CANCELLED", "DELETED"})
@@ -24,6 +24,9 @@ TERMINAL_TARGET_STATUSES = frozenset({"CANCELLED", "DELETED"})
 
 # ---------- Interfaces ----------
 class CertificateRepository(ABC):
+    @abstractmethod
+    def remove(self, certificate_id: uuid.UUID, organization_id: uuid.UUID) -> Certificate | None: ...
+
     @abstractmethod
     def add(self, certificate: Certificate) -> None: ...
 
@@ -49,6 +52,9 @@ class CertificateRepository(ABC):
 
 class TargetRepository(ABC):
     @abstractmethod
+    def list_managed(self, organization_id: uuid.UUID) -> list[CatalogTarget]: ...
+
+    @abstractmethod
     def get(self, target_id: uuid.UUID) -> CatalogTarget | None: ...
 
     @abstractmethod
@@ -72,6 +78,17 @@ class RegistrationRepository(ABC):
     def has_confirmed(self, participant_id: uuid.UUID, target_id: uuid.UUID) -> bool: ...
 
 
+class ProfileRepository(ABC):
+    @abstractmethod
+    def get(self, participant_id: uuid.UUID) -> UserProfile | None: ...
+
+    @abstractmethod
+    def upsert(self, profile: UserProfile) -> None: ...
+
+    @abstractmethod
+    def candidates(self, target_id: uuid.UUID) -> list[UserProfile]: ...
+
+
 class OutboxRepository(ABC):
     @abstractmethod
     def add(self, event: OutboxEvent) -> None: ...
@@ -90,6 +107,7 @@ class UnitOfWork(ABC):
     targets: TargetRepository
     attendances: AttendanceRepository
     registrations: RegistrationRepository
+    profiles: ProfileRepository
     outbox: OutboxRepository
     inbox: InboxRepository
 
@@ -116,6 +134,12 @@ class SqlCertificateRepository(CertificateRepository):
 
     def add(self, certificate: Certificate) -> None:
         self._session.add(certificate)
+
+    def remove(self, certificate_id, organization_id) -> Certificate | None:
+        return self._session.scalar(delete(Certificate).where(
+            Certificate.id == certificate_id,
+            Certificate.organization_id == organization_id,
+        ).returning(Certificate))
 
     def get(self, certificate_id: uuid.UUID, with_image: bool = False) -> Certificate | None:
         stmt = select(Certificate).where(Certificate.id == certificate_id)
@@ -148,6 +172,11 @@ class SqlTargetRepository(TargetRepository):
 
     def get(self, target_id: uuid.UUID) -> CatalogTarget | None:
         return self._session.get(CatalogTarget, target_id)
+
+    def list_managed(self, organization_id):
+        return list(self._session.scalars(select(CatalogTarget).where(
+            CatalogTarget.organization_id == organization_id,
+        ).order_by(CatalogTarget.starts_at.desc(), CatalogTarget.title, CatalogTarget.id)))
 
     def upsert(self, target: CatalogTarget) -> bool:
         values = {column.name: getattr(target, column.key) for column in CatalogTarget.__table__.columns}
@@ -205,6 +234,36 @@ class SqlRegistrationRepository(RegistrationRepository):
         ).limit(1)) is not None
 
 
+class SqlProfileRepository(ProfileRepository):
+    def __init__(self, session: Session):
+        self._session = session
+
+    def get(self, participant_id):
+        return self._session.get(UserProfile, participant_id)
+
+    def upsert(self, profile):
+        stmt = insert(UserProfile).values(
+            id=profile.id, name=profile.name, email=profile.email,
+            source_updated_at=profile.source_updated_at)
+        self._session.execute(stmt.on_conflict_do_update(
+            index_elements=[UserProfile.id],
+            set_={"name": stmt.excluded.name, "email": stmt.excluded.email,
+                  "source_updated_at": stmt.excluded.source_updated_at},
+            where=UserProfile.source_updated_at <= stmt.excluded.source_updated_at,
+        ))
+
+    def candidates(self, target_id):
+        confirmed = select(RegistrationProjection.id).where(
+            RegistrationProjection.participant_id == UserProfile.id,
+            RegistrationProjection.target_id == target_id,
+            RegistrationProjection.status == "confirmed",
+        ).exists()
+        return list(self._session.scalars(select(UserProfile).join(
+            Attendance, Attendance.participant_id == UserProfile.id,
+        ).where(Attendance.target_id == target_id, confirmed)
+            .order_by(UserProfile.name, UserProfile.email, UserProfile.id)))
+
+
 class SqlOutboxRepository(OutboxRepository):
     def __init__(self, session: Session):
         self._session = session
@@ -234,6 +293,7 @@ class SqlUnitOfWork(UnitOfWork):
         self.targets = SqlTargetRepository(self.session)
         self.attendances = SqlAttendanceRepository(self.session)
         self.registrations = SqlRegistrationRepository(self.session)
+        self.profiles = SqlProfileRepository(self.session)
         self.outbox = SqlOutboxRepository(self.session)
         self.inbox = SqlInboxRepository(self.session)
         return self

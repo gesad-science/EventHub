@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.models import Certificate
@@ -18,16 +18,24 @@ class CamelModel(BaseModel):
 
 class IssueCertificateIn(CamelModel):
     participant_id: uuid.UUID
-    participant_name: str = Field(min_length=2, max_length=120)
     target_id: uuid.UUID = Field(description="ID da atividade ou do evento no Catalog")
 
-    @field_validator("participant_name")
-    @classmethod
-    def clean_name(cls, value: str) -> str:
-        value = " ".join(value.split())
-        if len(value) < 2:
-            raise ValueError("nome muito curto")
-        return value
+
+class CertificateTargetOut(CamelModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+    id: uuid.UUID
+    event_id: uuid.UUID
+    kind: Literal["event", "activity"]
+    title: str
+    ends_at: datetime
+    status: str
+
+
+class CertificateCandidateOut(CamelModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+    id: uuid.UUID
+    name: str
+    email: str
 
 
 class CertificateOut(CamelModel):

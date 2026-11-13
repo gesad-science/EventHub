@@ -33,19 +33,19 @@ from app.config import EligibilityMode, Settings  # noqa: E402
 from app.container import Container  # noqa: E402
 from app.eligibility import (  # noqa: E402
     AllOf, EligibilityContext, EligibilityPolicyFactory, EventPublished, HasAttendance,
-    HasConfirmedRegistration, TargetEnded, TargetNotCancelled,
+    HasConfirmedRegistration, TargetNotCancelled,
 )
 from app.errors import CatalogNotSynced, DuplicateCertificate, Forbidden, NotEligible, NotFound  # noqa: E402
 from app.messaging.envelope import OutboxWriter  # noqa: E402
 from app.messaging.handlers import MessageDispatcher, default_handlers  # noqa: E402
-from app.models import CatalogTarget, Certificate, RegistrationProjection  # noqa: E402
+from app.models import CatalogTarget, Certificate, RegistrationProjection, UserProfile  # noqa: E402
 from app.rendering import CertificateContent, PillowCertificateRenderer  # noqa: E402
 from app.repositories import (  # noqa: E402
     AttendanceRepository, CertificateRepository, InboxRepository, OutboxRepository,
-    RegistrationRepository, TargetRepository, UnitOfWork,
+    RegistrationRepository, TargetRepository, UnitOfWork, ProfileRepository,
 )
 from app.services import (  # noqa: E402
-    CertificateQueryService, IssueCertificateCommand, IssueCertificateService, ValidateCertificateService,
+    CertificateQueryService, DeleteCertificateService, IssueCertificateCommand, IssueCertificateService, ValidateCertificateService,
 )
 
 NOW = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc)
@@ -63,6 +63,12 @@ class FakeCertificates(CertificateRepository):
 
     def add(self, certificate):
         self.items[certificate.id] = certificate
+
+    def remove(self, certificate_id, organization_id):
+        certificate = self.items.get(certificate_id)
+        if certificate is None or certificate.organization_id != organization_id:
+            return None
+        return self.items.pop(certificate_id)
 
     def get(self, certificate_id, with_image=False):
         return self.items.get(certificate_id)
@@ -91,6 +97,9 @@ class FakeTargets(TargetRepository):
 
     def get(self, target_id):
         return self.items.get(target_id)
+
+    def list_managed(self, organization_id):
+        return [item for item in self.items.values() if item.organization_id == organization_id]
 
     def upsert(self, target):
         current = self.items.get(target.id)
@@ -126,6 +135,25 @@ class FakeRegistrations(RegistrationRepository):
                    and r.status == "confirmed" for r in self.items.values())
 
 
+class FakeProfiles(ProfileRepository):
+    def __init__(self, store):
+        self.store = store
+        self.items = {}
+
+    def get(self, participant_id):
+        return self.items.get(participant_id)
+
+    def upsert(self, profile):
+        current = self.items.get(profile.id)
+        if current is None or current.source_updated_at <= profile.source_updated_at:
+            self.items[profile.id] = profile
+
+    def candidates(self, target_id):
+        return [profile for profile in self.items.values()
+                if self.store.registrations.has_confirmed(profile.id, target_id)
+                and self.store.attendances.exists(profile.id, target_id)]
+
+
 class FakeOutbox(OutboxRepository):
     def __init__(self):
         self.items = []
@@ -154,6 +182,7 @@ class FakeUnitOfWork(UnitOfWork):
         self.targets = store.targets
         self.attendances = store.attendances
         self.registrations = store.registrations
+        self.profiles = store.profiles
         self.outbox = store.outbox
         self.inbox = store.inbox
 
@@ -177,6 +206,7 @@ class FakeStore:
         self.targets = FakeTargets()
         self.attendances = FakeAttendances()
         self.registrations = FakeRegistrations()
+        self.profiles = FakeProfiles(self)
         self.outbox = FakeOutbox()
         self.inbox = FakeInbox()
         self.commits = 0
@@ -241,12 +271,23 @@ class Scenario:
         self.validation = ValidateCertificateService(self.store.uow, self.codes)
         self.organizer = organizer()
         self.participant = participant()
+        self.store.profiles.upsert(UserProfile(
+            id=self.participant.id, name="Ana Souza", email="ana@example.com", source_updated_at=NOW))
+        if mode == EligibilityMode.ATTENDANCE:
+            self.confirm(self.participant, self.activity)
+
+    def confirm(self, actor, target):
+        self.store.registrations.upsert(RegistrationProjection(
+            id=uuid.uuid4(), participant_id=actor.id, target_id=target.id,
+            status="confirmed", source_occurred_at=NOW))
 
     def attend(self, actor=None, target=None):
-        self.store.attendances.items.add(((actor or self.participant).id, (target or self.activity).id))
+        actor, target = actor or self.participant, target or self.activity
+        self.store.attendances.items.add((actor.id, target.id))
+        self.confirm(actor, target)
 
     def command(self, actor=None, target=None, name="Ana Souza"):
-        return IssueCertificateCommand((actor or self.participant).id, name, (target or self.activity).id)
+        return IssueCertificateCommand((actor or self.participant).id, (target or self.activity).id)
 
 
 # ======================================================================
@@ -298,7 +339,6 @@ class EligibilityTests(unittest.TestCase):
         ok = self.ctx(store, activity, event, person)
         self.assertIsNone(TargetNotCancelled().reason(ok))
         self.assertIsNone(EventPublished().reason(ok))
-        self.assertIsNone(TargetEnded().reason(ok))
         self.assertIsNotNone(HasAttendance().reason(ok))
         store.attendances.record(person, activity.id, NOW)
         self.assertIsNone(HasAttendance().reason(ok))
@@ -307,8 +347,6 @@ class EligibilityTests(unittest.TestCase):
             self.ctx(store, make_activity(event, status="CANCELLED"), event, person)))
         self.assertIn("publicado", EventPublished().reason(
             self.ctx(store, activity, make_event(status="DRAFT"), person)))
-        self.assertIn("terminou", TargetEnded().reason(
-            self.ctx(store, make_activity(event, ends=NOW + timedelta(minutes=1)), event, person)))
 
     def test_event_status_falls_back_to_activity_snapshot(self):
         store = FakeStore()
@@ -327,8 +365,8 @@ class EligibilityTests(unittest.TestCase):
         activity = make_activity(event, status="CANCELLED", ends=NOW + timedelta(hours=1))
         policy = EligibilityPolicyFactory.create(EligibilityMode.ATTENDANCE)
         self.assertIsInstance(policy, AllOf)
-        self.assertEqual(len(policy.rules), 4)  # composição achatada
-        self.assertEqual(len(policy.reasons(self.ctx(store, activity, event, uuid.uuid4()))), 4)
+        self.assertEqual(len(policy.rules), 3)  # composição achatada
+        self.assertEqual(len(policy.reasons(self.ctx(store, activity, event, uuid.uuid4()))), 3)
 
     def test_factory_selects_presence_strategy(self):
         self.assertIsInstance(EligibilityPolicyFactory.create(EligibilityMode.ATTENDANCE).rules[-1], HasAttendance)
@@ -351,7 +389,7 @@ class IssueCertificateTests(unittest.TestCase):
 
     def test_unknown_target_means_catalog_not_synced(self):
         with self.assertRaises(CatalogNotSynced):
-            self.s.issue.execute(self.s.organizer, IssueCertificateCommand(uuid.uuid4(), "Ana", uuid.uuid4()))
+            self.s.issue.execute(self.s.organizer, IssueCertificateCommand(uuid.uuid4(), uuid.uuid4()))
 
     def test_other_organization_cannot_see_target(self):
         self.s.attend()
@@ -365,13 +403,17 @@ class IssueCertificateTests(unittest.TestCase):
         self.assertEqual(self.s.store.certificates.items, {})
         self.assertEqual(self.s.store.outbox.items, [])
 
-    def test_rejects_before_activity_ends(self):
-        running = make_activity(self.s.event, ends=NOW + timedelta(minutes=5))
-        self.s.store.targets.items[running.id] = running
-        self.s.attend(target=running)
-        with self.assertRaises(NotEligible) as raised:
-            self.s.issue.execute(self.s.organizer, self.s.command(target=running))
-        self.assertEqual(raised.exception.errors, ["A atividade ainda não terminou."])
+    def test_issues_before_event_and_activity_end(self):
+        event = make_event(ends=NOW + timedelta(hours=1))
+        activity = make_activity(event, ends=NOW + timedelta(minutes=5))
+        self.s.store.targets.items[event.id] = event
+        self.s.store.targets.items[activity.id] = activity
+        for target in (event, activity):
+            with self.subTest(kind=target.kind):
+                self.s.attend(target=target)
+                result = self.s.issue.execute(self.s.organizer, self.s.command(target=target))
+                self.assertTrue(result.created)
+                self.assertEqual(result.certificate.target_id, target.id)
 
     def test_issues_certificate_with_image_code_and_outbox_event(self):
         self.s.attend()
@@ -438,6 +480,13 @@ class IssueCertificateTests(unittest.TestCase):
             status="confirmed", source_occurred_at=NOW))
         self.assertTrue(s.issue.execute(s.organizer, s.command()).created)
 
+    def test_missing_profile_is_explicitly_unsynchronized(self):
+        self.s.attend()
+        self.s.store.profiles.items.clear()
+        with self.assertRaises(CatalogNotSynced):
+            self.s.issue.execute(self.s.organizer, self.s.command())
+        self.assertEqual(self.s.store.certificates.items, {})
+
 
 class QueryAndValidationTests(unittest.TestCase):
     def setUp(self):
@@ -493,7 +542,19 @@ class MessageHandlerTests(unittest.TestCase):
     def test_routing_keys(self):
         self.assertEqual(set(self.dispatcher.routing_keys), {
             "catalog.event.*", "catalog.activity.*", "attendance.checked_in",
-            "registration.confirmed", "registration.cancelled"})
+            "registration.confirmed", "registration.cancelled", "registration.updated", "identity.user.updated"})
+
+    def test_identity_profiles_and_registration_snapshots(self):
+        person, target, reg = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        self.dispatcher.dispatch(envelope("identity.user.updated", {
+            "id": str(person), "name": "Nome atualizado", "email": "ana@example.com", "updatedAt": NOW.isoformat()}))
+        self.dispatcher.dispatch(envelope("identity.user.updated", {
+            "id": str(person), "name": "Nome antigo", "email": "old@example.com",
+            "updatedAt": (NOW - timedelta(seconds=1)).isoformat()}))
+        self.assertEqual(self.store.profiles.get(person).name, "Nome atualizado")
+        self.dispatcher.dispatch(envelope("registration.updated", {
+            "id": str(reg), "participantId": str(person), "eventId": str(target), "status": "confirmed"}))
+        self.assertTrue(self.store.registrations.has_confirmed(person, target))
 
     def test_catalog_event_and_activity_snapshots(self):
         event_id, activity_id = uuid.uuid4(), uuid.uuid4()
@@ -605,7 +666,8 @@ class ApiTests(unittest.TestCase):
         self.app = create_app()
         self.app.state.container = Container(
             settings=Settings(messaging_enabled=False), engine=None, issue=self.s.issue,
-            queries=self.s.queries, validation=self.s.validation, dispatcher=None)
+            queries=self.s.queries, validation=self.s.validation, dispatcher=None,
+            delete=DeleteCertificateService(self.s.store.uow, OutboxWriter()))
 
     def call(self, method, path, actor=None, body=None):
         status, headers, content = asgi_request(self.app, method, path, identity(actor) if actor else {}, body)
@@ -613,8 +675,31 @@ class ApiTests(unittest.TestCase):
         return status, headers, json.loads(content) if is_json else content
 
     def issue_body(self):
-        return {"participantId": str(self.s.participant.id), "participantName": "  Ana   Souza ",
+        return {"participantId": str(self.s.participant.id), "participantName": "Nome forjado pelo cliente",
                 "targetId": str(self.s.activity.id)}
+
+    def test_delete_is_authorized_invalidates_and_allows_reissue(self):
+        self.s.attend()
+        _, _, original = self.call("POST", "/api/v1/certificates", self.s.organizer, self.issue_body())
+        path = f"/api/v1/certificates/{original['id']}"
+        self.assertEqual(self.call("DELETE", path)[0], 401)
+        self.assertEqual(self.call("DELETE", path, self.s.participant)[0], 403)
+        self.assertEqual(self.call("DELETE", path, organizer(OTHER_ORG))[0], 404)
+        self.assertEqual(self.call("GET", path, self.s.organizer)[0], 200)
+        self.assertEqual(self.call("DELETE", path, self.s.organizer)[0], 204)
+        self.assertEqual(self.call("GET", path, self.s.participant)[0], 404)
+        self.assertEqual(self.call("GET", path + "/image", self.s.participant)[0], 404)
+        self.assertFalse(self.s.validation.validate(original["code"]).valid)
+        self.assertEqual(self.s.queries.list_mine(self.s.participant), [])
+        self.assertEqual(self.s.queries.list_managed(self.s.organizer), [])
+        self.assertEqual(self.call("DELETE", path, self.s.organizer)[0], 404)
+        self.assertEqual(self.s.store.outbox.items[-1].event_type, "certificate.deleted")
+        status, _, replacement = self.call("POST", "/api/v1/certificates", self.s.organizer, self.issue_body())
+        self.assertEqual(status, 201)
+        self.assertNotEqual(replacement["id"], original["id"])
+        self.assertNotEqual(replacement["code"], original["code"])
+        self.assertFalse(self.s.validation.validate(original["code"]).valid)
+        self.assertTrue(self.s.validation.validate(replacement["code"]).valid)
 
     def test_requires_identity(self):
         status, headers, body = self.call("GET", "/api/v1/certificates/me")
@@ -636,7 +721,7 @@ class ApiTests(unittest.TestCase):
         self.s.attend()
         status, headers, created = self.call("POST", "/api/v1/certificates", self.s.organizer, self.issue_body())
         self.assertEqual(status, 201, created)
-        self.assertEqual(created["participantName"], "Ana Souza")  # espaços normalizados
+        self.assertEqual(created["participantName"], "Ana Souza")  # vem do Identity, não do cliente
         self.assertEqual(created["activityId"], str(self.s.activity.id))
         self.assertEqual(headers["location"], f"/api/v1/certificates/{created['id']}")
         status, _, again = self.call("POST", "/api/v1/certificates", self.s.organizer, self.issue_body())
@@ -662,6 +747,28 @@ class ApiTests(unittest.TestCase):
         status, _, bad = self.call("GET", "/api/v1/public/certificates/validate/EH-0000-0000-0000")
         self.assertEqual((status, bad["valid"], bad["certificate"]), (200, False, None))
 
+    def test_dropdown_options_require_registration_and_presence_and_isolate_organization(self):
+        other_event = make_event(org=OTHER_ORG)
+        self.s.store.targets.items[other_event.id] = other_event
+        path = f"/api/v1/certificates/targets/{self.s.activity.id}/participants"
+        status, _, targets = self.call("GET", "/api/v1/certificates/targets", self.s.organizer)
+        self.assertEqual(status, 200)
+        self.assertEqual({item["id"] for item in targets}, {str(self.s.event.id), str(self.s.activity.id)})
+        self.assertEqual(self.call("GET", path, self.s.organizer)[2], [])
+        self.s.attend()
+        status, _, people = self.call("GET", path, self.s.organizer)
+        self.assertEqual((status, people), (200, [{
+            "id": str(self.s.participant.id), "name": "Ana Souza", "email": "ana@example.com"}]))
+        self.assertEqual(self.call("GET", path, organizer(OTHER_ORG))[0], 404)
+        self.assertEqual(self.call("GET", path, self.s.participant)[0], 403)
+        self.assertEqual(self.call("GET", "/api/v1/certificates/targets", self.s.participant)[0], 403)
+        for reg in self.s.store.registrations.items.values():
+            reg.status = "cancelled"
+        self.assertEqual(self.call("GET", path, self.s.organizer)[2], [])
+        status, _, body = self.call("POST", "/api/v1/certificates", self.s.organizer, self.issue_body())
+        self.assertEqual(status, 409)
+        self.assertIn("O participante não tem inscrição confirmada.", body["errors"])
+
     def test_openapi_marks_protected_routes(self):
         status, _, schema = self.call("GET", "/certificates/openapi.json")
         self.assertEqual(status, 200)
@@ -679,9 +786,12 @@ TEST_DB = os.environ.get("CERTIFICATES_TEST_DATABASE_URL") or os.environ.get("DA
 class SqlRepositoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from alembic.config import Config
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+        from alembic.script import ScriptDirectory
         from sqlalchemy import create_engine, text
         from sqlalchemy.orm import sessionmaker
-        from app.models import Base
         from app.repositories import SqlUnitOfWork
         cls.schema = f"test_certificates_{uuid.uuid4().hex[:8]}"
         admin = create_engine(TEST_DB)
@@ -689,7 +799,11 @@ class SqlRepositoryTests(unittest.TestCase):
             connection.execute(text(f'CREATE SCHEMA "{cls.schema}"'))
         admin.dispose()
         cls.engine = create_engine(TEST_DB, connect_args={"options": f"-csearch_path={cls.schema}"})
-        Base.metadata.create_all(cls.engine)
+        scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+        with cls.engine.begin() as connection:
+            with Operations.context(MigrationContext.configure(connection)):
+                for revision in reversed(list(scripts.walk_revisions())):
+                    revision.module.upgrade()
         factory = sessionmaker(bind=cls.engine, expire_on_commit=False)
         cls.uow = staticmethod(lambda: SqlUnitOfWork(factory))
 
@@ -755,6 +869,29 @@ class SqlRepositoryTests(unittest.TestCase):
         with self.uow() as uow:
             self.assertFalse(uow.registrations.has_confirmed(person, target))
 
+    def test_candidate_query_uses_profile_registration_and_target_specific_attendance(self):
+        target, other_target = uuid.uuid4(), uuid.uuid4()
+        eligible, no_attendance, no_registration = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with self.uow() as uow:
+            for person in [eligible, no_attendance, no_registration]:
+                uow.profiles.upsert(UserProfile(
+                    id=person, name="Ana", email=f"{person}@example.com", source_updated_at=NOW))
+            for person in [eligible, no_attendance]:
+                uow.registrations.upsert(RegistrationProjection(
+                    id=uuid.uuid4(), participant_id=person, target_id=target,
+                    status="confirmed", source_occurred_at=NOW))
+            uow.attendances.record(eligible, target, NOW)
+            uow.attendances.record(no_registration, target, NOW)
+            uow.attendances.record(no_attendance, other_target, NOW)
+        with self.uow() as uow:
+            self.assertEqual([person.id for person in uow.profiles.candidates(target)], [eligible])
+            uow.profiles.upsert(UserProfile(
+                id=eligible, name="Nome novo", email="novo@example.com", source_updated_at=NOW + timedelta(seconds=1)))
+            uow.profiles.upsert(UserProfile(
+                id=eligible, name="Nome antigo", email="antigo@example.com", source_updated_at=NOW))
+        with self.uow() as uow:
+            self.assertEqual(uow.profiles.get(eligible).name, "Nome novo")
+
     def test_issue_end_to_end_with_sql_and_concurrency(self):
         event = make_event()
         activity = make_activity(event)
@@ -763,6 +900,11 @@ class SqlRepositoryTests(unittest.TestCase):
             uow.targets.upsert(event)
             uow.targets.upsert(activity)
             uow.attendances.record(person, activity.id, NOW)
+            uow.profiles.upsert(UserProfile(id=person, name="Ana Souza", email="ana@example.com",
+                                           source_updated_at=NOW))
+            uow.registrations.upsert(RegistrationProjection(
+                id=uuid.uuid4(), participant_id=person, target_id=activity.id,
+                status="confirmed", source_occurred_at=NOW))
         service = IssueCertificateService(
             self.uow, EligibilityPolicyFactory.create(EligibilityMode.ATTENDANCE), CrockfordCodeGenerator(),
             PillowCertificateRenderer(), OutboxWriter(), "http://gw.test", clock=lambda: NOW)
@@ -771,7 +913,7 @@ class SqlRepositoryTests(unittest.TestCase):
 
         def issue():
             try:
-                results.append(service.execute(actor, IssueCertificateCommand(person, "Ana Souza", activity.id)))
+                results.append(service.execute(actor, IssueCertificateCommand(person, activity.id)))
             except Exception as error:  # pragma: no cover - falha reportada abaixo
                 errors.append(error)
 
@@ -796,6 +938,22 @@ class SqlRepositoryTests(unittest.TestCase):
                 "SELECT event_type, envelope->'payload'->>'code' FROM outbox_events WHERE aggregate_id = :id"),
                 {"id": cert_id}).all()
         self.assertEqual(outbox, [("certificate.issued", with_image.code)])
+        removal = DeleteCertificateService(self.uow, OutboxWriter())
+        with self.assertRaises(NotFound):
+            removal.execute(organizer(OTHER_ORG), cert_id)
+        removal.execute(actor, cert_id)
+        self.assertFalse(validation.validate(with_image.code).valid)
+        with self.assertRaises(NotFound):
+            queries.get(Actor(person), cert_id, with_image=True)
+        replacement = service.execute(actor, IssueCertificateCommand(person, activity.id))
+        self.assertTrue(replacement.created)
+        self.assertNotEqual(replacement.certificate.id, cert_id)
+        self.assertNotEqual(replacement.certificate.code, with_image.code)
+        with self.engine.connect() as connection:
+            deleted_events = connection.execute(text(
+                "SELECT event_type FROM outbox_events WHERE aggregate_id = :id ORDER BY id"),
+                {"id": cert_id}).scalars().all()
+        self.assertEqual(deleted_events, ["certificate.issued", "certificate.deleted"])
 
 
 if __name__ == "__main__":

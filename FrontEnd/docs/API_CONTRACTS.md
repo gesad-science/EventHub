@@ -70,3 +70,19 @@ ou `rejected`. Somente inscrição `confirmed` permite o POST.
 202 não é confirmação de presença: a interface consulta novamente até
 `confirmed` ou `rejected` e mostra o motivo de recusa.
 Presença requer intervalo `[starts_at, ends_at)` e destino não cancelado.
+
+Certificados exigem organizer/staff da organização do destino:
+
+- `GET /api/v1/certificates/targets`: `[{id, eventId, kind, title, endsAt, status}]`.
+- `GET /api/v1/certificates/targets/{targetId}/participants`: `[{id, name, email}]`,
+  somente inscritos confirmados com presença nesse destino.
+- `POST /api/v1/certificates`: `{participantId, targetId}`. Os IDs vêm dos seletores;
+  o nome é recuperado no backend a partir do perfil do Identity, nunca do formulário.
+- `DELETE /api/v1/certificates/{id}`: `204`, somente organizador/staff da mesma organização.
+  Remove o certificado das consultas e invalida o código. Nova emissão retorna `201` com
+  novo ID e código, se as regras de inscrição/presença continuarem satisfeitas.
+
+O perfil é uma projeção local atualizada por `identity.user.updated`; não há consulta
+direta ao banco do Identity. Além da inscrição e presença, a emissão valida publicação
+e cancelamento. Não exige aguardar o término do evento/atividade.
+Inelegibilidade retorna `409 application/problem+json`.

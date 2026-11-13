@@ -11,6 +11,9 @@ service). OpenAPI em `/certificates/docs` pelo gateway.
 | `POST /api/v1/certificates` | organizer/staff (gateway: `jwt-auth-organizer`) | Verifica RN06/RN07, gera o código e a imagem PNG, grava e publica `certificate.issued`. `201` na emissão; `200` com o mesmo certificado se já existir (idempotente por participante + atividade). |
 | `GET /api/v1/certificates/me` | autenticado | Certificados do próprio usuário |
 | `GET /api/v1/certificates/managed` | organizer/staff | Certificados da organização do token |
+| `DELETE /api/v1/certificates/{id}` | organizer/staff da organização | Remove certificado e PNG, invalida o código e permite reemissão; `204`, `404` se ausente ou de outra organização |
+| `GET /api/v1/certificates/targets` | organizer/staff | Eventos e atividades da organização |
+| `GET /api/v1/certificates/targets/{targetId}/participants` | organizer/staff | Participantes com inscrição confirmada e presença no destino; `{id, name, email}` |
 | `GET /api/v1/certificates/{id}` | dono ou organizador da organização | Detalhes |
 | `GET /api/v1/certificates/{id}/image` | dono ou organizador da organização | PNG do certificado (`ETag` = SHA-256) |
 | `GET /api/v1/public/certificates/validate/{code}` | público, com rate limit | `{ "code", "valid": true/false, "certificate": {...} }` |
@@ -18,12 +21,13 @@ service). OpenAPI em `/certificates/docs` pelo gateway.
 Corpo da emissão:
 
 ```json
-{ "participantId": "<uuid do usuário>", "participantName": "Ana Souza", "targetId": "<uuid da atividade ou do evento>" }
+{ "participantId": "<uuid do usuário>", "targetId": "<uuid da atividade ou do evento>" }
 ```
 
 Erros em `application/problem+json`: `403` sem papel de organizador, `404` alvo de outra
 organização (RN07, sem revelar que existe), `409` participante não elegível (os motivos vêm em
-`errors`), `503` atividade ainda não sincronizada com o Catalog (consistência eventual).
+`errors`), `503` destino ou perfil ainda não sincronizado (consistência eventual).
+O nome é recuperado no backend a partir da projeção do Identity; nomes enviados pelo cliente são ignorados.
 
 ## Regras de emissão (RN06)
 
@@ -31,19 +35,32 @@ Todas são avaliadas e todos os motivos voltam no `409`:
 
 1. a atividade (ou evento) não está cancelada nem excluída;
 2. o evento está publicado;
-3. a atividade já terminou (`ends_at` no passado);
-4. critério de presença, escolhido por `ELIGIBILITY_MODE`:
+3. critério de presença, escolhido por `ELIGIBILITY_MODE`:
    - `attendance` (padrão): exige `attendance.checked_in` do Checkin;
    - `registration`: aceita inscrição confirmada (`registration.confirmed`), útil para demonstrar
      o contrato isoladamente, mas não satisfaz a exigência de presença do RF10.
+4. a inscrição no destino está confirmada, independentemente do modo de elegibilidade.
+
+Por decisão funcional, a emissão é permitida antes do término do evento ou atividade:
+`ends_at` não é uma condição de elegibilidade. Inscrição, presença e autorização continuam obrigatórias.
 
 O conteúdo do certificado (nome, título, data) é congelado na emissão; mudanças posteriores no
 Catalog não alteram certificados emitidos.
 
 O deployment Kubernetes usa `attendance`, preservando a exigência de presença
 do RF10. O modo `registration` não deve ser usado para validar essa regra.
-Na interface do organizador, **Certificados → Emitir certificado** permite
-informar participante e destino; os motivos de recusa são exibidos no formulário.
+Na interface do organizador, **Certificados → Emitir certificado** oferece seletores
+de evento, atividade opcional e participante (nome/e-mail), sem digitação de IDs.
+Só aparecem participantes inscritos e presentes no destino. O botão **Certificado**
+também aparece por participante nas listas de inscritos; recusas são exibidas na tela.
+Perfis vêm do banco do Identity por eventos, preservando o isolamento entre serviços.
+O Alembic cria `user_profiles` antes de iniciar os workers, inclusive em bancos existentes.
+
+Nos cartões de certificados do organizador, **Remover certificado** pede confirmação.
+A remoção é definitiva e publica `certificate.deleted` na mesma transação via outbox.
+O certificado sai das listas e seu código deixa de validar. Inscrição e presença são
+preservadas: uma nova emissão usa as regras atuais e gera outro ID, código e PNG.
+Cópias de PNG já baixadas não são apagadas, mas a validação do código antigo retorna `valid: false`.
 
 ## Disponibilidade no gateway
 
@@ -77,11 +94,13 @@ então não é preciso reiniciar o broker num cluster existente.
 |---|---|
 | `catalog.event.*`, `catalog.activity.*` | cópia local de eventos/atividades (título, organização, status, término) |
 | `attendance.checked_in` | presença (critério `attendance`) |
-| `registration.confirmed`, `registration.cancelled` | inscrições confirmadas (critério `registration`) |
+| `registration.updated`, `registration.confirmed`, `registration.cancelled` | estado atual das inscrições e filtro de participantes |
+| `identity.user.updated` | perfil versionado do usuário (nome/e-mail) para seleção e emissão |
 
 | Publica | Payload |
 |---|---|
 | `certificate.issued` | `certificateId, code, participantId, participantName, kind, targetId, eventId, organizationId, title, eventTitle, issuedAt, validationPath` |
+| `certificate.deleted` | Mesmo payload identificador do certificado removido |
 
 Contrato de `attendance.checked_in` (publicado pelo Checkin Go), no envelope padrão
 `{ eventId, type, version, occurredAt, traceparent, payload }`:
@@ -142,7 +161,8 @@ make smoke-certificates    # test_certificates.sh pelo gateway: Identity → Cat
 com as dependências de `requirements.txt`). Os testes com PostgreSQL rodam se `DATABASE_URL` estiver
 definida e incluem 8 emissões concorrentes, que precisam resultar em um único certificado.
 
-`test_certificates.sh` cria contas, um evento real no Catalog que termina em 20 s (`ACTIVITY_SECONDS`)
-e simula o check-in publicando `attendance.checked_in`. Ele verifica a autenticação no gateway,
+`test_certificates.sh` cria contas e um evento real no Catalog em andamento (`ACTIVITY_SECONDS`, padrão 3600 s)
+e simula inscrição e check-in publicando `registration.confirmed` e `attendance.checked_in`.
+O perfil vem do Identity real. Ele verifica a autenticação no gateway,
 RN06, RN07, a idempotência, a imagem PNG, a validação pública e a publicação de
 `certificate.issued`. No fim, cancela o evento; contas e certificado permanecem no banco.

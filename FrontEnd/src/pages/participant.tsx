@@ -350,7 +350,7 @@ export function CertificatesPage() {
       <PageHeader
         eyebrow="Conquistas"
         title="Meus certificados"
-        description="Certificados são emitidos pela organização após o término da atividade e com presença registrada."
+        description="Certificados são emitidos pela organização com inscrição confirmada e presença registrada, mesmo antes do término."
       />
       {query.isLoading ? (
         <LoadingState />

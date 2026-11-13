@@ -68,6 +68,17 @@ class CatalogTarget(Base):
     source_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class UserProfile(Base):
+    """Projeção do banco de usuários do Identity, alimentada pelo outbox."""
+
+    __tablename__ = "user_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320))
+    source_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Attendance(Base):
     """Presença registrada pelo Checkin (attendance.checked_in)."""
 

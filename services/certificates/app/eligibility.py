@@ -14,7 +14,6 @@ from datetime import datetime
 from app.config import EligibilityMode
 from app.models import CatalogTarget
 from app.repositories import UnitOfWork
-from app.utils import aware
 
 
 @dataclass(frozen=True)
@@ -67,15 +66,6 @@ class EventPublished(EligibilityRule):
         return None
 
 
-class TargetEnded(EligibilityRule):
-    """RN06: emissão somente após o término do evento/atividade."""
-
-    def reason(self, ctx: EligibilityContext) -> str | None:
-        if aware(ctx.target.ends_at) > ctx.now:
-            return "A atividade ainda não terminou."
-        return None
-
-
 class HasAttendance(EligibilityRule):
     """RN06: presença registrada pelo Checkin."""
 
@@ -102,4 +92,4 @@ class EligibilityPolicyFactory:
 
     @classmethod
     def create(cls, mode: EligibilityMode) -> AllOf:
-        return TargetNotCancelled() & EventPublished() & TargetEnded() & cls._presence_rules[mode]()
+        return TargetNotCancelled() & EventPublished() & cls._presence_rules[mode]()
