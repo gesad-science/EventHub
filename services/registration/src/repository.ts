@@ -21,6 +21,28 @@ export interface RegistrationRow {
 export class RegistrationRepository extends PrismaClient implements OnModuleDestroy {
   async onModuleDestroy() { await this.$disconnect(); }
 
+  async replayRegistrations() {
+    await this.$executeRaw`
+      INSERT INTO outbox_events(event_id, type, envelope)
+      SELECT event_id, type, jsonb_build_object(
+        'eventId', event_id, 'type', type, 'version', 1,
+        'occurredAt', statement_timestamp(), 'traceparent', NULL,
+        'payload', jsonb_build_object('id', id, 'participantId', user_id,
+          'eventId', event_id_source, 'activityId', CASE WHEN kind = 'activity' THEN target_id END,
+          'kind', kind, 'status', status))
+      FROM (SELECT gen_random_uuid() AS event_id, 'registration.updated' AS type,
+        id, user_id, event_id AS event_id_source, target_id, kind, status
+        FROM registrations) snapshot`;
+  }
+
+  async projectAttendance(db: Transaction, value: {
+    registrationId: string; participantId: string; targetId: string; eventId: string;
+  }) {
+    await db.$executeRaw`UPDATE registrations SET checked_in = true
+      WHERE id = ${value.registrationId}::uuid AND user_id = ${value.participantId}::uuid
+      AND target_id = ${value.targetId}::uuid AND event_id = ${value.eventId}::uuid`;
+  }
+
   transact<T>(work: (db: Transaction) => Promise<T>) {
     return this.$transaction(work, { timeout: 15000, maxWait: 15000 });
   }

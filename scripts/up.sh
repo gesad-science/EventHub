@@ -28,13 +28,15 @@ kubectl -n eventhub rollout status statefulset/postgres --timeout=180s
 # O init do Postgres só roda no primeiro boot; em clusters existentes cria os bancos que faltarem.
 kubectl -n eventhub exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 # Mesma tag :dev a cada build, então força os pods a pegarem a imagem nova.
-kubectl -n eventhub rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates
+kubectl -n eventhub rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates deployment/checkin
+kubectl -n eventhub rollout status statefulset/couchdb --timeout=300s
 kubectl -n eventhub rollout status statefulset/rabbitmq --timeout=300s
 kubectl -n eventhub rollout status deployment/identity --timeout=180s
 kubectl -n eventhub rollout status deployment/auth-verifier --timeout=120s
 kubectl -n eventhub rollout status deployment/catalog-service --timeout=180s
 kubectl -n eventhub rollout status deployment/registration --timeout=180s
 kubectl -n eventhub rollout status deployment/certificates --timeout=180s
+kubectl -n eventhub rollout status deployment/checkin --timeout=180s
 kubectl -n eventhub rollout status deployment/whoami --timeout=120s
 
 echo

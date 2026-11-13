@@ -14,6 +14,7 @@ json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console
 echo "gateway: $GW"
 check "health do identity (com banco)" 200 "$(status "$GW/health/identity")"
 check "health do auth-verifier" 200 "$(status "$GW/health/auth-verifier")"
+check "health do Checkin (CouchDB e broker)" 200 "$(status "$GW/health/checkin")"
 check "cadastro" 201 "$(status -X POST "$GW/auth/register" -H 'content-type: application/json' \
   -d "{\"email\":\"$email\",\"name\":\"Smoke\",\"password\":\"senha-forte-123\"}")"
 check "cadastro duplicado" 409 "$(status -X POST "$GW/auth/register" -H 'content-type: application/json' \

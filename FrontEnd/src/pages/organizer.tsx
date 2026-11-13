@@ -355,6 +355,9 @@ export function ManageEventsPage() {
                   <td>{event.modality}</td>
                   <td>
                     <div className="flex justify-end gap-1 pr-5">
+                      <Link to={`/organizador/checkin/${event.id}`}>
+                        <Button variant="ghost" title="Inscritos e check-in"><Users className="size-4" /> Inscritos</Button>
+                      </Link>
                       {event.status === "published" && (
                         <Link to={`/eventos/${event.id}`}>
                           <Button variant="ghost" title="Visualizar">
@@ -682,6 +685,9 @@ export function ManageActivitiesPage() {
                   Preço
                 </span>
               </div>
+              <Link to={`/organizador/checkin/${activity.id}`}>
+                <Button variant="secondary"><Users className="size-4" /> Inscritos e check-in</Button>
+              </Link>
             </Card>
           ))}
         </div>
@@ -747,24 +753,14 @@ export function ManageActivitiesPage() {
   )
 }
 
-function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
+function RegistrationTable() {
   const { eventId } = useParams()
   const query = useQuery({
     queryKey: ["registrations", "all"],
     queryFn: services.registration.listAll,
     refetchInterval: 3000,
   })
-  const cache = useQueryClient()
-  const toast = useToast()
   const [search, setSearch] = useState("")
-  const check = useMutation({
-    mutationFn: services.checkin.register,
-    onSuccess: () => {
-      cache.invalidateQueries()
-      toast("Check-in registrado com sucesso")
-    },
-    onError: (error) => toast(error.message, "error"),
-  })
   return (
     <>
       {query.isLoading ? (
@@ -788,7 +784,6 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                   <th>Evento ou atividade</th>
                   <th>Status</th>
                   <th>Presença</th>
-                  {checkin && <th />}
                 </tr>
               </thead>
               <tbody>
@@ -820,22 +815,6 @@ function RegistrationTable({ checkin = false }: { checkin?: boolean }) {
                           </span>
                         )}
                       </td>
-                      {checkin && (
-                        <td className="pr-5 text-right">
-                          <Button
-                            disabled={
-                              check.isPending ||
-                              registration.checkedIn ||
-                              registration.status !== "confirmed"
-                            }
-                            onClick={() => check.mutate(registration.id)}
-                          >
-                            {registration.checkedIn
-                              ? "Já registrado"
-                              : "Registrar"}
-                          </Button>
-                        </td>
-                      )}
                     </tr>
                   ))}
               </tbody>
@@ -865,9 +844,9 @@ export function CheckinPage() {
       <PageHeader
         eyebrow="Controle de presença"
         title="Check-in"
-        description="Pesquise uma inscrição confirmada e registre a presença. Duplicidades são bloqueadas."
+        description="Abra a lista de inscritos de um evento ou atividade para registrar a presença."
       />
-      <RegistrationTable checkin />
+      <Link to="/organizador/eventos"><Button>Selecionar evento ou atividade</Button></Link>
     </>
   )
 }

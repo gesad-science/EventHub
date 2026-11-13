@@ -4,7 +4,8 @@ import { catalogService } from "@/services/http/catalog"
 import { identityService } from "@/services/http/identity"
 import { registrationService } from "@/services/http/registration"
 import { certificateService } from "@/services/http/certificate"
+import { checkinService } from "@/services/http/checkin"
 
 export function createServices(): Services {
-  return { ...mockServices, identity: identityService, catalog: catalogService, registration: registrationService, certificate: certificateService }
+  return { ...mockServices, identity: identityService, catalog: catalogService, registration: registrationService, certificate: certificateService, checkin: checkinService }
 }

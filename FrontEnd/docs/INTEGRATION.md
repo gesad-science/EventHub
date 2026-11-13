@@ -39,6 +39,14 @@ envia `POST /api/v1/certificates`, informando ID e nome do participante e o ID d
 evento/atividade. Os motivos de inelegibilidade retornados pelo backend ficam
 visíveis no formulário. A emissão exige presença registrada e conclusão; o
 frontend não aprova nem simula elegibilidade.
+Checkin também é real: as listas de eventos e atividades abrem
+`/organizador/checkin/:targetId`, consultando o roster por destino com nome,
+e-mail e estado real. O pedido retorna 202 e permanece **Validando** até o
+Catalog responder pelo broker e o serviço Go persistir a presença no CouchDB.
+Recusas aparecem na linha; inscrições não confirmadas não permitem check-in.
+Perfis, inscrições e destinos são projeções locais; não há banco compartilhado
+nem chamada HTTP entre esses serviços. Presenças de evento e atividade são
+independentes, sem confirmação fictícia. O mock antigo de check-in foi removido.
 Outros serviços ausentes exibem placeholders explícitos ou estados
 vazios. Indicadores de inscrições e ocupação usam dados reais; séries temporais
 ainda não possuem backend e começam vazias.

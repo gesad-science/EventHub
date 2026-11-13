@@ -80,6 +80,20 @@ export interface Payment {
   createdAt: string
 }
 
+export interface CheckinRecord {
+  registrationId: string
+  participantId: string
+  participantName: string
+  participantEmail: string
+  eventId: string
+  targetId: string
+  kind: "event" | "activity"
+  status: string
+  checkinStatus: "none" | "pending" | "confirmed" | "rejected"
+  reason?: string | null
+  checkedInAt?: string | null
+}
+
 export interface Notification {
   id: string
   userId: string

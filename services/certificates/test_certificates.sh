@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Teste ponta a ponta do serviço de certificados pelo gateway:
 #   Identity (contas/JWT) → Catalog (evento real) → RabbitMQ → Certificates → certificate.issued.
-# O Checkin ainda não existe: o check-in é simulado publicando attendance.checked_in no
-# exchange eventhub.events (o mesmo contrato que o Checkin vai publicar).
+# Teste isolado: o check-in é simulado publicando attendance.checked_in no
+# exchange eventhub.events. Para presença real via Checkin Go, use make smoke-checkin.
 # Cria contas, um evento de teste (cancelado no fim) e um certificado, que permanecem no banco.
 #
 # Uso: make smoke-certificates   (ou GATEWAY_URL=http://localhost:8080 ./test_certificates.sh)

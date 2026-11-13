@@ -23,6 +23,29 @@ const migrations: { id: string; sql: string }[] = [
       CREATE UNIQUE INDEX users_email_key ON users (lower(email));
     `,
   },
+  {
+    id: '002_profile_outbox',
+    sql: `
+      CREATE TABLE profile_outbox (
+        id bigserial PRIMARY KEY,
+        envelope jsonb NOT NULL,
+        published_at timestamptz
+      );
+      CREATE INDEX profile_outbox_pending ON profile_outbox(id) WHERE published_at IS NULL;
+      CREATE FUNCTION enqueue_identity_profile() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO profile_outbox(envelope) VALUES (jsonb_build_object(
+          'eventId', gen_random_uuid(), 'type', 'identity.user.updated', 'version', 1,
+          'occurredAt', clock_timestamp(), 'traceparent', NULL,
+          'payload', jsonb_build_object('id', NEW.id, 'name', NEW.name,
+            'email', NEW.email, 'updatedAt', clock_timestamp())
+        ));
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER identity_profile_changed AFTER INSERT OR UPDATE OF name, email ON users
+        FOR EACH ROW EXECUTE FUNCTION enqueue_identity_profile();
+    `,
+  },
 ];
 
 export function createPool(connectionString: string) {

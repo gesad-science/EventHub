@@ -1,6 +1,7 @@
 import type {
   Activity,
   Certificate,
+  CheckinRecord,
   DashboardMetrics,
   DemoScenario,
   Event,
@@ -72,7 +73,9 @@ export interface NotificationService {
 }
 
 export interface CheckinService {
-  register(registrationId: string): Promise<Registration>
+  list(targetId: string): Promise<CheckinRecord[]>
+  get(registrationId: string): Promise<CheckinRecord>
+  register(registrationId: string): Promise<CheckinRecord>
 }
 
 export interface CertificateService {

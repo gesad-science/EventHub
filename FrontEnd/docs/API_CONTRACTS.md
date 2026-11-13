@@ -26,6 +26,9 @@ está em `/catalog/docs`; Registration possui `/registration/docs`.
 | Registration | `POST /api/v1/registrations/{id}/cancel` | Cancelar; evento cancela atividades em cascata |
 | Registration | `PATCH /api/v1/registrations/events/{id}/seats` | Configurar `{capacity, occupied}` com autorização da organização |
 | Registration | `PATCH /api/v1/registrations/activities/{id}/capacity` | Alterar capacidade sem violar inscrições/reservas |
+| Checkin | `GET /api/v1/checkins/targets/{targetId}/registrations` | Inscritos no destino, com nome/e-mail, estado da inscrição e presença |
+| Checkin | `POST /api/v1/checkins/registrations/{registrationId}` | Solicitar validação de presença; 202 novo, 200 reenvio já pendente/confirmado |
+| Checkin | `GET /api/v1/checkins/registrations/{registrationId}` | Consultar validação e presença persistida |
 
 O catálogo utiliza campos em `snake_case`, datas ISO com fuso, modalidades
 `PRESENCIAL`, `ONLINE` e `HIBRIDO` e capacidade eventualmente nula
@@ -57,3 +60,13 @@ Consultas públicas usam o schema CQRS `catalog_read`; criação/edição/public
 podem levar alguns instantes até aparecerem na leitura. Reservas pagas não são
 projetadas no Catalog antes da aprovação; Registration continua sendo a autoridade
 para aceitar ou recusar novos pedidos.
+
+Checkin exige organizer/staff da organização do destino, via ForwardAuth e
+autorização no serviço. Swagger em `/checkin/docs`.
+DTO: `{registrationId, participantId, participantName, participantEmail, eventId,
+targetId, kind, status, checkinStatus, reason?, checkedInAt?}`.
+`status` é o estado da inscrição; `checkinStatus` é `none`, `pending`, `confirmed`
+ou `rejected`. Somente inscrição `confirmed` permite o POST.
+202 não é confirmação de presença: a interface consulta novamente até
+`confirmed` ou `rejected` e mostra o motivo de recusa.
+Presença requer intervalo `[starts_at, ends_at)` e destino não cancelado.

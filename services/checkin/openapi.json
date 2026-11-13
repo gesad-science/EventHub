@@ -1,0 +1,61 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "EventHub Check-in", "version": "1.0.0", "description": "Use Authorization: Bearer JWT via gateway. O gateway remove X-* externos e injeta identidade verificada. Nunca envie headers de identidade manualmente. Validação assíncrona pelo Catalog."},
+  "servers": [{"url": "/", "description": "Gateway da mesma origem"}],
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/health": {"get": {"operationId": "health", "security": [], "responses": {"200": {"description": "Processo vivo"}}}},
+    "/health/ready": {"get": {"operationId": "ready", "security": [], "responses": {"200": {"description": "CouchDB e RabbitMQ disponíveis"}, "503": {"$ref": "#/components/responses/Problem"}}}},
+    "/api/v1/checkins/targets/{targetId}/registrations": {
+      "parameters": [
+        {"name": "targetId", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
+      "get": {"operationId": "listRegistrations", "responses": {
+        "200": {"description": "Inscrições do alvo (evento ou atividade)", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}}}}},
+        "401": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}
+      }}
+    },
+    "/api/v1/checkins/registrations/{registrationId}": {
+      "parameters": [
+        {"name": "registrationId", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
+      "get": {"operationId": "pollCheckin", "responses": {
+        "200": {"$ref": "#/components/responses/Item"}, "401": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"},
+        "404": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}
+      }},
+      "post": {"operationId": "requestCheckin", "description": "Sem body. Somente inscrição CONFIRMED. Nova tentativa após rejected; replay enquanto pending ou confirmed. Janela temporal validada pelo Catalog no processamento.",
+        "responses": {
+          "200": {"description": "Replay de tentativa pending ou presença confirmed. Item completo sem wrapper; não cria outra request. O estado pode avançar concorrentemente antes da leitura da resposta.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+          "202": {"description": "Nova request persistida com outbox; normalmente checkinStatus=pending. Pode já refletir confirmed/rejected se o Catalog responder antes da leitura final. Item completo sem wrapper; acompanhe por GET.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+          "401": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"},
+          "404": {"$ref": "#/components/responses/Problem"},
+          "409": {"description": "Inscrição não confirmed, substituída durante a requisição, ou participante já possui presença histórica no mesmo target por outra inscrição.", "content": {"application/problem+json": {"schema": {"allOf": [{"$ref": "#/components/schemas/Problem"}, {"type": "object", "properties": {"status": {"const": 409}}}]}, "example": {"type": "about:blank", "title": "Conflict", "status": 409, "detail": "registration must be confirmed"}}}},
+          "503": {"$ref": "#/components/responses/Problem"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT", "description": "JWT RS256 do Identity; organizer ou staff da organização do alvo. Validado pelo ForwardAuth do gateway, não diretamente por este serviço."}
+    },
+    "responses": {
+      "Item": {"description": "Situação da inscrição e presença", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+      "Problem": {"description": "Erro explícito; 503 também indica snapshot assíncrono ainda indisponível", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+    },
+    "schemas": {
+      "Problem": {"type": "object", "required": ["type", "title", "status", "detail"], "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "detail": {"type": "string"}}},
+      "Item": {
+        "type": "object",
+        "required": ["registrationId", "participantId", "participantName", "participantEmail", "eventId", "targetId", "kind", "status", "checkinStatus"],
+        "properties": {
+          "registrationId": {"type": "string"}, "participantId": {"type": "string"}, "participantName": {"type": "string"}, "participantEmail": {"type": "string"},
+          "eventId": {"type": "string"}, "targetId": {"type": "string"}, "kind": {"type": "string", "enum": ["event", "activity"]},
+          "status": {"type": "string", "enum": ["pending_payment", "pending_catalog", "waitlisted", "confirmed", "cancelled", "expired", "declined"], "description": "Estado lowercase da inscrição, independente da presença histórica"},
+          "checkinStatus": {"type": "string", "enum": ["none", "pending", "confirmed", "rejected"]},
+          "reason": {"type": "string"}, "checkedInAt": {"type": "string", "format": "date-time"}
+        }
+      }
+    }
+  }
+}

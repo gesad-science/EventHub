@@ -14,6 +14,7 @@ from app.models import Activity, Event
 from app.catalog_projection import refresh_entity
 from app.outbox import record_message
 from app.utils import aware
+from app.checkin_validation import validate_checkin
 
 logger = logging.getLogger("catalog.seats")
 
@@ -74,6 +75,9 @@ def apply_projection(envelope):
         if inserted is None:
             return
         event_type = envelope["type"]
+        if event_type == "checkin.attendance.requested":
+            validate_checkin(db, envelope)
+            return
         if event_type.startswith(("catalog.event.", "catalog.activity.")):
             kind = event_type.split(".")[1]
             refresh_entity(db, kind, uuid.UUID(envelope["payload"][kind]["id"]))

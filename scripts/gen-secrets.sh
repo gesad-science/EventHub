@@ -33,6 +33,11 @@ CERTIFICATES_DB_PASSWORD=$(rand)
 EOT
 ensure_key postgres.env CERTIFICATES_DB_PASSWORD
 
+write_once checkin.env <<EOT
+COUCHDB_USER=checkin
+COUCHDB_PASSWORD=$(rand)
+EOT
+
 write_once rabbitmq.env <<EOT
 RABBITMQ_USER=eventhub
 RABBITMQ_PASSWORD=$(rand)

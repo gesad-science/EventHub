@@ -20,7 +20,7 @@ const unavailable = async (): Promise<never> => {
   throw new ServiceError("Funcionalidade ainda não implementada no backend.", "NOT_IMPLEMENTED", 501)
 }
 
-export const mockServices: Pick<Services, "payment" | "notification" | "checkin" | "certificate" | "report" | "demo"> = {
+export const mockServices: Pick<Services, "payment" | "notification" | "certificate" | "report" | "demo"> = {
   payment: { async listAll() { organizer(); return [] } },
   notification: {
     async listMine() {
@@ -30,7 +30,6 @@ export const mockServices: Pick<Services, "payment" | "notification" | "checkin"
     },
     markRead: unavailable,
   },
-  checkin: { register: unavailable },
   certificate: { issue: unavailable, async listMine() { return [] }, async listAll() { organizer(); return [] }, get: unavailable, downloadImage: unavailable },
   report: {
     async overview() {

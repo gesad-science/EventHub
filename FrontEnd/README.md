@@ -5,8 +5,8 @@ O catálogo, a identidade e as inscrições usam serviços reais pelo Traefik.
 O Registration controla vagas em PostgreSQL e atualiza a projeção do catálogo
 pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendentes
 e expiram após 15 minutos, sem aprovação simulada. Certificados usam o serviço
-real (listagem e download da imagem PNG); notificações exibem estados vazios e o
-check-in ainda não está disponível.
+real (listagem e download da imagem PNG). Check-in usa o serviço Go com CouchDB;
+notificações ainda exibem estados vazios.
 
 ## Executar localmente
 
@@ -88,10 +88,26 @@ inelegível mostra os motivos no formulário; repetir a emissão retorna o mesmo
 certificado. O participante encontra o resultado em **Meus certificados** e
 pode baixar a imagem PNG com código de validação.
 
-O Checkin ainda não existe: presença deve chegar ao serviço pelo evento
-`attendance.checked_in`. Não há aprovação fictícia no frontend. Para testar esse
-contrato no cluster, use `make smoke-certificates` na raiz (o teste publica uma
-presença apenas para seu próprio participante de teste).
+A presença chega pelo evento `attendance.checked_in` publicado pelo Checkin.
+Não há aprovação fictícia no frontend. `make smoke-checkin` testa o fluxo real
+de inscrição, presença e certificado após conclusão. `make smoke-certificates`
+mantém um teste isolado do contrato, com presença publicada pelo próprio teste.
+
+## Check-in
+
+Na **Gestão de eventos**, clique em **Inscritos**. Na lista de atividades,
+use **Inscritos e check-in** no cartão da atividade. Cada lista mostra os
+participantes reais com nome/e-mail, status da inscrição e presença.
+O botão **Check-in** está disponível somente para inscrição confirmada.
+
+O clique inicia validação assíncrona pelo Catalog: a tela mostra **Validando**
+enquanto aguarda o broker, e somente mostra **Presença registrada** depois da
+confirmação persistida. Recusas (fora do período, cancelamento etc.) aparecem
+na linha. Check-in é permitido entre o início inclusive e o fim exclusive.
+Presença no evento não substitui presença na atividade, nem o inverso.
+Cliques duplicados não criam outra presença. Nome/e-mail e inscrições são
+projeções eventualmente consistentes; a lista é consultada a cada segundo.
+Depois de `make up`, `/health/checkin` e `/checkin/docs` devem retornar 200.
 
 Se as rotas retornarem 404 após integrar a branch, execute `make up` na raiz
 para criar banco, deployment, service e rotas do Certificates no Kubernetes.

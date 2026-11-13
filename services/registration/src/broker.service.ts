@@ -32,7 +32,8 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly repo: RegistrationRepository, private readonly service: RegistrationService,
     private readonly confirmations: ConfirmationService, private readonly payments: PaymentResultsService,
     private readonly waitlist: WaitlistService) {}
-  onModuleInit() {
+  async onModuleInit() {
+    await this.repo.replayRegistrations();
     this.worker = this.run();
     this.expirationWorker = this.runExpiration();
   }
@@ -59,8 +60,8 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
               channel.nack(msg, false, true);
             }
           }
-          await this.publish(channel);
-          await new Promise(resolve => setTimeout(resolve, msg ? 10 : 250));
+          const published = await this.publish(channel);
+          if (!msg && !published) await new Promise(resolve => setTimeout(resolve, 250));
         }
       } catch (error) {
         this.log.error('Falha de comunicação com RabbitMQ; reconectando', error);
@@ -74,13 +75,14 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
     }
   }
   private async publish(channel: ConfirmChannel) {
-    await this.repo.transact(async db => {
+    return this.repo.transact(async db => {
       const row = await this.repo.pendingOutbox(db);
-      if (!row) return;
+      if (!row) return false;
       await new Promise<void>((resolve, reject) => channel.publish('eventhub.events', row.type,
         Buffer.from(JSON.stringify(row.envelope)), { persistent: true, contentType: 'application/json' },
         error => error ? reject(error) : resolve()));
       await this.repo.markPublished(db, row.id);
+      return true;
     });
   }
   private async consume(content: Buffer) {
@@ -88,6 +90,17 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
     await this.repo.transact(async db => {
       const processed = await this.repo.claimProcessed(db, envelope.eventId);
       if (!processed) return;
+      if (envelope.type === 'attendance.checked_in') {
+        const attendance = z.object({
+          registrationId: z.uuid().optional(), participantId: z.uuid(), targetId: z.uuid(), eventId: z.uuid(),
+        }).parse(envelope.payload);
+        if (attendance.registrationId) {
+          await this.repo.projectAttendance(db, { ...attendance, registrationId: attendance.registrationId });
+        } else {
+          this.log.warn('Presença legada sem registrationId; projeção de inscrição não aplicável.');
+        }
+        return;
+      }
       if (['catalog.registration.accepted', 'catalog.registration.rejected'].includes(envelope.type)) {
         await this.confirmations.consume(db, envelope.type, envelope.payload);
         return;

@@ -35,7 +35,7 @@ Todas são avaliadas e todos os motivos voltam no `409`:
 4. critério de presença, escolhido por `ELIGIBILITY_MODE`:
    - `attendance` (padrão): exige `attendance.checked_in` do Checkin;
    - `registration`: aceita inscrição confirmada (`registration.confirmed`), útil para demonstrar
-     o fluxo pela interface enquanto o Checkin não existe.
+     o contrato isoladamente, mas não satisfaz a exigência de presença do RF10.
 
 O conteúdo do certificado (nome, título, data) é congelado na emissão; mudanças posteriores no
 Catalog não alteram certificados emitidos.
@@ -83,7 +83,7 @@ então não é preciso reiniciar o broker num cluster existente.
 |---|---|
 | `certificate.issued` | `certificateId, code, participantId, participantName, kind, targetId, eventId, organizationId, title, eventTitle, issuedAt, validationPath` |
 
-Contrato esperado de `attendance.checked_in` (a ser publicado pelo Checkin), no envelope padrão
+Contrato de `attendance.checked_in` (publicado pelo Checkin Go), no envelope padrão
 `{ eventId, type, version, occurredAt, traceparent, payload }`:
 
 ```json

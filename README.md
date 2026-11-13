@@ -35,6 +35,9 @@ Outros comandos:
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
 | `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, pagamentos pelo broker, cascata e expiração |
 | `make test-registration` | testes unitários do protocolo de confirmação, pagamentos e fila |
+| `make smoke-checkin` | presença real em evento e atividade, três réplicas, duplicatas, recusas, recuperação e certificado RF10 |
+| `make test-catalog-checkin` | regras de período exato, cancelamento e correlação do check-in |
+| `make test-checkin` | testes Go com race detector e vet em container, sem Go no host |
 | `make smoke-certificates` | emite, baixa e valida um certificado pelo gateway (evento real no Catalog, check-in simulado) |
 | `make test-certificates` | testes unitários e com PostgreSQL do serviço de certificados, dentro do pod |
 | `make test-registration-snapshots` | verifica snapshots, capacidade e FIFO entre destinos; limpa os dados próprios do teste |
@@ -61,10 +64,11 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / registration / certificates / whoami (Payment ainda não implementado)
+          identity / catalog-service / registration / checkin / certificates / whoami (Payment ainda não implementado)
 
 PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
+CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem porta externa
 ```
 
 | Componente | Tecnologia | Papel |
@@ -74,9 +78,12 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
 | registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
+| checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
+| certificates | Python / FastAPI | emissão RF10 com presença e conclusão, PNG e validação pública |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
+| CouchDB 3.4 | StatefulSet | banco documental exclusivo do Checkin, CAS por `_rev` e PVC persistente |
 
 ### Autenticação
 
@@ -154,7 +161,8 @@ Com o gateway acessível em `localhost:8080` (ou `GATEWAY_URL` configurada),
 `make smoke-organizer` verifica cadastro, login, gestão e isolamento entre
 organizações. O teste cria contas e um evento cancelado que permanecem no banco.
 
-Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog`, `GET /health/certificates` (testam a conexão com o banco) e `GET /health/auth-verifier`.
+Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog`,
+`GET /health/checkin`, `GET /health/certificates` e `GET /health/auth-verifier`.
 
 Usuários de demonstração (senha `eventhub-demo`, em `infra/k8s/secrets/identity.env`): `organizer@eventhub.local` e `staff@eventhub.local`, ambos na organização `00000000-0000-4000-8000-000000000001`.
 
@@ -193,7 +201,7 @@ Detalhes em [`services/certificates/README.md`](services/certificates/README.md)
 - `GET /api/v1/public/certificates/validate/{code}` (público): `{ "valid": true | false }`.
 
 RN06: só emite depois do término da atividade, com o evento publicado e presença registrada
-(`attendance.checked_in`, que o Checkin vai publicar). O deployment usa
+(`attendance.checked_in`, publicado pelo Checkin). O deployment usa
 `ELIGIBILITY_MODE=attendance`: inscrição confirmada não substitui presença no
 fluxo RF10. O modo `registration` é apenas uma alternativa de demonstração e
 não deve ser habilitado para validar a regra de presença.
@@ -212,6 +220,50 @@ Depois de `make up`, `GET /health/certificates` deve retornar 200. Execute
 para testar emissão, recusa por falta de presença/conclusão, PNG e validação pelo
 gateway. O smoke simula somente o check-in do participante criado pelo próprio teste;
 não implementa Checkin nem altera presenças de outros participantes.
+
+## Check-in
+
+Em **Gestão de eventos → Inscritos**, o organizador vê nome, e-mail, inscrição
+e presença de cada participante. A lista de atividades tem seu próprio botão
+**Inscritos e check-in**. Evento e atividade têm presenças independentes.
+Somente inscrições `confirmed` permitem check-in; inscrições pendentes e em
+espera aparecem na lista, mas não permitem registrar presença.
+
+O botão chama o serviço Go, que persiste o pedido e publica
+`checkin.attendance.requested`. O Catalog valida organização, destino publicado
+e não cancelado, e o intervalo exato **início inclusivo, término exclusivo**,
+tanto na solicitação quanto no processamento. Para atividade, valida também
+o evento pai. Responde `catalog.checkin.accepted` ou `.rejected`, com
+`requestId` correlacionado e motivo legível. A interface mostra **Validando**
+até a resposta; recusas aparecem na linha e podem ser tentadas novamente.
+
+O Checkin revalida o estado da inscrição e grava presença + evento
+`attendance.checked_in` atomicamente no mesmo documento CouchDB. CAS por `_rev`
+impede duplicatas entre réplicas; o relay só remove o outbox depois do
+publisher confirm. Retransmissões preservam `eventId`. Cancelamento durante a
+validação impede confirmação; uma presença histórica já confirmada é preservada.
+Pedidos sem resposta podem ser reenviados após 30 segundos, sem confirmar por timeout.
+
+As listas são projeções locais alimentadas pelo broker: `identity.user.updated`
+fornece nome/e-mail, `registration.updated` todos os estados da inscrição, e
+`catalog.event.*` / `catalog.activity.*` os destinos e organizações.
+Identity e Registration usam outbox transacional e republicam snapshots no boot
+para inicializar um consumidor novo. Não há consultas aos bancos de outros serviços.
+A ausência temporária de perfil/destino é informada explicitamente, sem dados fictícios.
+
+Swagger: `/checkin/docs`. Rotas `/api/v1/checkins/...` passam por
+`strip-identity-headers` + ForwardAuth `jwt-auth-organizer`, com autorização
+adicional da organização no serviço. CouchDB usa credenciais geradas em
+`infra/k8s/secrets/checkin.env`, `_security` no banco e nenhum acesso externo.
+Detalhes de desenvolvimento em [services/checkin/README.md](services/checkin/README.md).
+
+`make test-catalog-checkin` testa limites temporais, estados e correlação.
+`make smoke-checkin` testa o fluxo real até RF10, sem simular presença, com
+24 cliques simultâneos por destino em três réplicas, com leitura do documento
+CouchDB. Pausa temporariamente o Catalog, reinicia o Checkin para verificar
+persistência e restaura as contagens originais de réplicas; execute em uma janela
+sem outros usuários. Contas, presenças e certificado de teste permanecem;
+os eventos são cancelados e a fila observadora é removida ao final.
 
 ## Catálogo
 
