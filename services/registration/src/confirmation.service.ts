@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { RegistrationRepository, Transaction } from './repository';
-import { RegistrationService, registrationDto } from './registration.service';
+import { RegistrationService, registrationEvent } from './registration.service';
 
 const resultSchema = z.object({ registrationId: z.uuid(), requestId: z.uuid() });
 
@@ -23,7 +23,7 @@ export class ConfirmationService {
       return;
     }
     await this.repo.setStatus(db, row.id, 'confirmed');
-    await this.repo.outbox(db, 'registration.confirmed', { ...registrationDto(row), status: 'confirmed' });
+    await this.repo.outbox(db, 'registration.confirmed', { ...registrationEvent(row), status: 'confirmed' });
     if (row.kind === 'event') {
       for (const child of await this.repo.dependents(db, row)) await this.registrations.advance(db, child);
     }

@@ -24,6 +24,9 @@ spec:
           env:
             - name: PORT
               value: "8000"
+            # Comporta o reinício do Catalog, que republica eventos e atividades no boot antes de responder.
+            - name: CHECKIN_PENDING_TTL
+              value: 120s
             - name: COUCHDB_URL
               value: http://couchdb:5984
             - name: COUCHDB_USER

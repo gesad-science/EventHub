@@ -27,7 +27,7 @@ Variáveis:
 | `COUCHDB_USER`, `COUCHDB_PASSWORD` | Credencial administrativa **local e exclusiva**; necessária para criar banco e `_security` |
 | `RABBITMQ_URL` | URL AMQP, incluindo usuário, senha e vhost |
 | `PORT` | Padrão `3000` |
-| `CHECKIN_PENDING_TTL` | Padrão `30s`; duração Go entre `1s` e `5m` |
+| `CHECKIN_PENDING_TTL` | Padrão `30s`; duração Go entre `1s` e `5m`. O deployment usa `120s`: o Catalog republica eventos e atividades no boot antes de responder, e um reinício pode passar de 30 s |
 
 O boot cria `checkin` e configura `_security.admins` e `_security.members` com
 somente o usuário configurado, recusando iniciar sem essa proteção. Usuários

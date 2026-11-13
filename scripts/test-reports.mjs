@@ -50,11 +50,11 @@ async function account(label, role = 'participant') {
   const profile = await expect(200, 'GET', '/auth/me', undefined, token);
   return { ...profile, token };
 }
-async function event(price = 0, capacity = 5, occupied = 1) {
+async function event(price = 0, capacity = 5, occupied = 1, startsInMs = -60000) {
   const result = await expect(201, 'POST', '/api/v1/events', {
     title: `Reports ${run} ${price}`, description: 'Indicadores reais do smoke Reports',
     modality: 'ONLINE', online_url: 'https://example.com', capacity, seats_taken: occupied, price,
-    starts_at: new Date(Date.now() - 60000).toISOString(),
+    starts_at: new Date(Date.now() + startsInMs).toISOString(),
     ends_at: new Date(Date.now() + 7200000).toISOString(),
   }, organizer.token);
   events.push(result.id);
@@ -84,6 +84,27 @@ async function register(user, targetId) {
       'confirmação da inscrição');
   }
   return result;
+}
+// Paga pelo checkout hospedado do provedor simulado, como o navegador do participante.
+async function pay(registration, cardNumber) {
+  const result = await http('POST', `${new URL(registration.checkoutUrl).pathname}/pay`, { cardNumber });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  return result.data.status;
+}
+async function charge(registration, user, status) {
+  let found;
+  await until(async () => {
+    [found] = await expect(200, 'GET', `/payments?registrationId=${registration.id}`, undefined, user.token);
+    return found?.status === status;
+  }, `cobrança ${status} no Payment`);
+  return found;
+}
+// Mesmo payload que o Payment publica (services/payment/app/repo.py:event_payload).
+function paymentEvent(type, payment) {
+  return { eventId: randomUUID(), type, version: 1, occurredAt: new Date().toISOString(), traceparent: null,
+    payload: { paymentId: payment.id, registrationId: payment.registrationId, userId: payment.userId,
+      activityId: payment.activityId, eventId: payment.eventId, orgId: payment.orgId, amountCents: payment.amountCents,
+      currency: payment.currency, status: payment.status, confirmedAt: payment.confirmedAt, late: false } };
 }
 function publish(envelopes) {
   execFileSync('kubectl', ['-n', namespace, 'exec', '-i', 'deploy/registration', '--', 'node', '-'], {
@@ -149,30 +170,39 @@ try {
   assert.equal(isolated.overview.revenue, 0);
   console.log('ok: Catalog + Registration + Checkin reais, totais separados, vagas, série UTC e isolamento');
 
-  const paid = await event(25.50, 4, 0);
-  const order = await register(bruno, paid.id);
-  await until(async () => {
-    const data = await dashboard();
-    return data.payments.pending === 1 && data.overview.reservedSeats === 1 && data.overview.capacity === 9;
-  }, 'reserva paga reduz disponibilidade sem gerar receita');
-  assert.equal((await dashboard()).overview.availableSeats, 6);
-  const payment = { eventId: randomUUID(), type: 'payment.confirmed', version: 1,
-    occurredAt: new Date().toISOString(), traceparent: null,
-    payload: { registrationId: order.id, paymentId: randomUUID(), amount: 25.50, currency: 'BRL' } };
-  publish([payment, payment, { ...payment, eventId: randomUUID() }]);
-  await until(async () => {
-    const data = await dashboard();
-    return data.overview.revenue === 25.50 && data.overview.confirmedRegistrations === 2;
-  }, 'pagamento simulado confirma inscrição e receita real do contrato');
-  assert.equal((await dashboard()).overview.approvedPayments, 1);
-  const refund = { ...payment, eventId: randomUUID(), type: 'payment.refunded', occurredAt: new Date().toISOString() };
-  publish([refund, refund]);
-  await until(async () => (await dashboard()).overview.refunds === 25.50, 'reembolso confirmado');
-  const net = await dashboard();
-  assert.equal(net.overview.revenue, 0);
-  assert.equal(net.overview.grossRevenue, 25.50);
-  assert.equal(net.payments.refunded, 1);
-  console.log('ok: contrato Payment simulado (serviço não implementado), duplicatas e receita líquida de reembolsos');
+  const paymentReady = (await http('GET', '/health/payment')).status === 200;
+  if (!paymentReady) {
+    console.log('skip: Payment não responde no gateway (/health/payment); receita não verificada');
+  } else {
+    // Começa no futuro: o participante só pode cancelar (e ser estornado) antes do início.
+    const paid = await event(25.50, 4, 0, 3600000);
+    const order = await register(bruno, paid.id);
+    assert.ok(order.checkoutUrl, 'Inscrição paga sem checkoutUrl');
+    await until(async () => {
+      const data = await dashboard();
+      return data.payments.pending === 1 && data.overview.reservedSeats === 1 && data.overview.capacity === 9;
+    }, 'reserva paga reduz disponibilidade sem gerar receita');
+    assert.equal((await dashboard()).overview.availableSeats, 6);
+    assert.equal(await pay(order, '4242 4242 4242 4242'), 'approved');
+    await until(async () => {
+      const data = await dashboard();
+      return data.overview.revenue === 25.50 && data.overview.confirmedRegistrations === 2;
+    }, 'pagamento real confirma inscrição e gera receita');
+    // Reentrega do pagamento real (mesmo eventId e outro eventId) não duplica receita.
+    const payment = paymentEvent('payment.confirmed', await charge(order, bruno, 'CONFIRMED'));
+    publish([payment, payment, { ...payment, eventId: randomUUID() }]);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    assert.equal((await dashboard()).overview.approvedPayments, 1);
+    assert.equal((await dashboard()).overview.revenue, 25.50);
+    // Cancelar a inscrição paga faz o Payment estornar e publicar payment.refunded.
+    await expect(200, 'POST', `/api/v1/registrations/${order.id}/cancel`, undefined, bruno.token);
+    await until(async () => (await dashboard()).overview.refunds === 25.50, 'reembolso confirmado');
+    const net = await dashboard();
+    assert.equal(net.overview.revenue, 0);
+    assert.equal(net.overview.grossRevenue, 25.50);
+    assert.equal(net.payments.refunded, 1);
+    console.log('ok: Payment real (checkout e estorno), duplicatas e receita líquida de reembolsos');
+  }
 
   execFileSync('kubectl', ['-n', namespace, 'rollout', 'restart', 'deployment/reports'], { stdio: 'pipe' });
   execFileSync('kubectl', ['-n', namespace, 'rollout', 'status', 'deployment/reports', '--timeout=180s'], { stdio: 'pipe' });
@@ -180,7 +210,7 @@ try {
     const result = await http('GET', '/api/v1/reports/dashboard', undefined, organizer.token);
     if ([502, 503, 504].includes(result.status)) return false;
     assert.equal(result.status, 200, JSON.stringify(result.data));
-    return result.data.overview.refunds === 25.50 && result.data.overview.checkins === 1;
+    return result.data.overview.refunds === (paymentReady ? 25.50 : 0) && result.data.overview.checkins === 1;
   }, 'persistência após reiniciar Reports');
   console.log('PASS: Reports mantém projeções persistentes e atualiza o dashboard pelo broker');
 } finally {

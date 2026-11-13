@@ -10,6 +10,8 @@ import { RegistrationController } from './controller';
 import { ConfirmationService } from './confirmation.service';
 import { PaymentResultsService } from './payment-results.service';
 import { WaitlistService } from './waitlist.service';
+import { CheckoutService } from './checkout.service';
+import { PaymentClient } from './payment.client';
 
 @Catch()
 class ProblemFilter implements ExceptionFilter {
@@ -28,12 +30,13 @@ class ProblemFilter implements ExceptionFilter {
 }
 @Controller()
 class HealthController {
-  constructor(private readonly repo: RegistrationRepository) {}
-  @Get('health') async health() { await this.repo.$queryRaw`SELECT 1`; return { status: 'ok' }; }
+  constructor(private readonly repo: RegistrationRepository, private readonly payments: PaymentClient) {}
+  @Get('health') async health() { await this.repo.$queryRaw`SELECT 1`; return { status: 'ok', paymentBreaker: this.payments.state }; }
 }
 @Module({
   controllers: [RegistrationController, HealthController],
-  providers: [RegistrationRepository, RegistrationService, BrokerService, ConfirmationService, PaymentResultsService, WaitlistService],
+  providers: [RegistrationRepository, RegistrationService, BrokerService, ConfirmationService, PaymentResultsService,
+    WaitlistService, PaymentClient, CheckoutService],
 })
 class RegistrationModule {}
 async function main() {

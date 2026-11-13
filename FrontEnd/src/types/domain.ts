@@ -70,6 +70,8 @@ export interface Registration {
   createdAt: string
   expiresAt?: string
   checkedIn?: boolean
+  /** Página de pagamento do provedor, enquanto a inscrição aguarda pagamento. */
+  checkoutUrl?: string
 }
 
 export interface Payment {

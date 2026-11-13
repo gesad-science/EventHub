@@ -141,10 +141,16 @@ def main():
     check(request(base, "POST", f"/api/v1/events/{event_id}/publish", token=organizer),
           200, "publicação do evento")
     check(projected(base, f"/api/v1/public/events/{event_id}", 200), 200, "evento público")
-    schedule = check(request(base, "GET", f"/api/v1/public/events/{event_id}/activities"),
-                     200, "programação pública")
-    if not any(item["id"] == activity["id"] for item in schedule):
-        raise AssertionError("atividade criada não aparece na programação")
+    # A programação também vem do modelo de leitura (CQRS): espera a atividade ser projetada.
+    deadline = time.monotonic() + 60
+    while True:
+        schedule = check(request(base, "GET", f"/api/v1/public/events/{event_id}/activities"),
+                         200, "programação pública")
+        if any(item["id"] == activity["id"] for item in schedule):
+            break
+        if time.monotonic() > deadline:
+            raise AssertionError("atividade criada não aparece na programação")
+        time.sleep(0.25)
     check(request(base, "POST", f"/api/v1/events/{event_id}/cancel",
                   {"reason": "Fim do teste de integração"}, token=organizer),
           200, "cancelamento do evento de teste")

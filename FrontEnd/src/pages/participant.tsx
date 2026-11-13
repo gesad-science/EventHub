@@ -303,20 +303,28 @@ export function CheckoutPage() {
   })
   if (registration.isLoading) return <LoadingState />
   if (registration.error || !registration.data) return <ErrorState error={registration.error} />
+  const { status, checkoutUrl, price } = registration.data
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        eyebrow="Pagamento pendente"
-        title="Inscrição aguardando confirmação"
-        description="O serviço Payment ainda não está disponível. Não há aprovação simulada."
+        eyebrow="Pagamento"
+        title={status === "pending_payment" ? "Inscrição aguardando pagamento" : "Situação do pagamento"}
+        description="O pagamento é feito na página do provedor. A confirmação chega pelo Payment e atualiza esta tela."
       />
       <Card className="p-6">
-        <Badge status={registration.data.status} />
-        <p className="mt-4">Valor desta inscrição: {money(registration.data.price)}.</p>
+        <Badge status={status} />
+        <p className="mt-4">Valor desta inscrição: {money(price)}.</p>
+        {status === "pending_payment" && (checkoutUrl ? (
+          <a href={checkoutUrl}><Button className="mt-5">Pagar agora</Button></a>
+        ) : (
+          <p className="mt-4 text-sm">{price > 0 ? "Gerando o link de pagamento…" : "Aguardando o pagamento da inscrição no evento."}</p>
+        ))}
+        {status === "pending_catalog" && <p className="mt-4 text-sm">Pagamento aprovado. Confirmando a inscrição.</p>}
+        {status === "declined" && <p className="mt-4 text-sm">Pagamento recusado ou indisponível. A vaga foi liberada.</p>}
         <p className="mt-4 text-sm">A inscrição no evento e nas atividades pagas exige pagamentos separados.
           Uma atividade gratuita também aguarda a confirmação do evento quando ele é pago.</p>
         <p className="mt-4 text-sm">Reservas pendentes expiram após 15 minutos e liberam as vagas.</p>
-        <Link to="/app/inscricoes"><Button className="mt-5">Minhas inscrições</Button></Link>
+        <Link to="/app/inscricoes"><Button variant="secondary" className="mt-5">Minhas inscrições</Button></Link>
       </Card>
     </div>
   )

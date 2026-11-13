@@ -2,6 +2,7 @@ import html
 import logging
 import smtplib
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from email.message import EmailMessage
 from email.utils import formatdate
 from urllib.parse import quote
@@ -35,7 +36,7 @@ DESCRIPTIONS = {
     "registration.declined": "Não foi possível confirmar sua inscrição. Consulte o status no EventHub.",
     "registration.waitlisted": "Você está na lista de espera. Avisaremos quando houver uma vaga.",
     "registration.promoted": "Você saiu da lista de espera. A inscrição ainda depende de confirmação e, se aplicável, pagamento.",
-    "registration.payment.requested": "Sua inscrição aguarda pagamento. A reserva não equivale a uma confirmação.",
+    "registration.payment.requested": "Sua vaga está reservada e aguarda pagamento. A reserva não equivale a uma confirmação e expira se o pagamento não for concluído no prazo.",
     "payment.confirmed": "O pagamento foi aprovado. A confirmação da inscrição será informada separadamente.",
     "payment.declined": "O pagamento foi recusado. Consulte sua inscrição para mais informações.",
     "payment.refunded": "O reembolso integral do pagamento foi confirmado.",
@@ -51,8 +52,10 @@ def render_message(settings: Settings, job: dict, recipient: dict) -> EmailMessa
     title = " ".join(recipient["title"].splitlines())
     body = f"Olá, {recipient['name']}!\n\n{DESCRIPTIONS[kind]}\n\nEvento/atividade: {recipient['title']}"
     if kind.startswith("payment.") or kind == "registration.payment.requested":
-        amount = f"{job['payload']['amount']:.2f}".replace(".", ",")
+        amount = f"{Decimal(job['payload']['amountCents']) / 100:.2f}".replace(".", ",")
         body += f"\nValor: R$ {amount}"
+    if kind == "registration.payment.requested" and job["payload"].get("checkoutUrl"):
+        body += f"\nPagar: {job['payload']['checkoutUrl']}"
     app_url = str(settings.public_app_url).rstrip("/")
     if kind == "certificate.issued":
         code = quote(job["payload"]["code"], safe="")

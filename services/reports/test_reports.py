@@ -113,9 +113,9 @@ class ReportsTests(unittest.TestCase):
         return self.publish("attendance.checked_in", {"participantId": str(self.person),
                             "targetId": str(target or self.event), "checkedInAt": checked.isoformat()})
 
-    def payment(self, reg, payment_id, status="confirmed", amount="25.50", occurred=NOW):
+    def payment(self, reg, payment_id, status="confirmed", amount_cents=2550, occurred=NOW):
         return self.publish(f"payment.{status}", {"registrationId": str(reg), "paymentId": str(payment_id),
-                            "amount": amount, "currency": "BRL"}, occurred)
+                            "amountCents": amount_cents, "currency": "BRL"}, occurred)
 
     def dashboard(self):
         return self.repo.dashboard(self.org, NOW)
@@ -230,11 +230,11 @@ class ReportsTests(unittest.TestCase):
         self.target()
         self.registration()
         reg = self.registration(status="pending_payment")
-        self.publish("registration.payment.requested", {"registrationId": str(reg), "amount": 10, "currency": "BRL"})
+        self.publish("registration.payment.requested", {"registrationId": str(reg), "amountCents": 1000, "currency": "BRL"})
         self.assertEqual(self.dashboard()["overview"]["revenue"], 0)
         self.assertEqual(self.dashboard()["overview"]["approvedPayments"], 0)
         self.assertEqual(self.dashboard()["payments"]["pending"], 1)
-        self.payment(reg, uuid.uuid4(), "declined", amount=10)
+        self.payment(reg, uuid.uuid4(), "declined", amount_cents=1000)
         self.assertEqual(self.dashboard()["payments"]["pending"], 0)
         self.assertEqual(self.dashboard()["payments"]["declined"], 1)
 
@@ -243,7 +243,7 @@ class ReportsTests(unittest.TestCase):
         reg, payment_id = self.registration(), uuid.uuid4()
         self.payment(reg, payment_id)
         bad = envelope("payment.confirmed", {"registrationId": str(reg),
-                       "paymentId": str(payment_id), "amount": 999, "currency": "BRL"})
+                       "paymentId": str(payment_id), "amountCents": 99900, "currency": "BRL"})
         with self.assertRaises(ValueError):
             self.projector.dispatch(bad)
         with self.engine.connect() as db:

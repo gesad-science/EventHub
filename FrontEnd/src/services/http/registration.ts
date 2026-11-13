@@ -7,8 +7,8 @@ const registrationSchema = z.object({
   activityId: z.string().nullable(), kind: z.enum(["event", "activity"]),
   status: z.enum(["confirmed", "pending_payment", "pending_catalog", "waitlisted", "cancelled", "expired", "declined"]),
   price: z.number(), createdAt: z.string(), expiresAt: z.string().nullable(),
-  checkedIn: z.boolean(),
-}).transform(value => ({ ...value, expiresAt: value.expiresAt ?? undefined }))
+  checkedIn: z.boolean(), checkoutUrl: z.string().nullable().optional(),
+}).transform(value => ({ ...value, expiresAt: value.expiresAt ?? undefined, checkoutUrl: value.checkoutUrl ?? undefined }))
 
 export const registrationService: RegistrationService = {
   async create(targetId, key) {

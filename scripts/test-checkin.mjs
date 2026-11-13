@@ -94,6 +94,9 @@ async function register(user, targetId) {
       console.warn(`Aguardando Registration/snapshot: HTTP ${result.status}`);
       return false;
     }
+    // Snapshot do Catalog ainda não publicado no Registration (consistência eventual).
+    if (result.status === 409 && ['Evento não disponível para inscrições.', 'Atividade não disponível para inscrições.']
+      .includes(result.data.detail)) return false;
     assert.equal(result.status, 202, JSON.stringify(result.data));
     row = result.data;
     return true;

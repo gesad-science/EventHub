@@ -62,12 +62,13 @@ Envelope: `{eventId, type, version: 1, occurredAt, traceparent, payload}`.
 | `catalog.activity.created/updated/published/cancelled/deleted` | `activity.{id, event_id, ...}`, `organizationId` |
 | `registration.updated/created/confirmed/cancelled/expired/declined/waitlisted/promoted` | `id, participantId, eventId, activityId, kind, status, createdAt` |
 | `registration.seats.changed` | `targetId, capacity, occupied, reserved, pendingPayment, revision` |
-| `registration.payment.requested` | `registrationId, amount, currency: "BRL"` |
-| `payment.confirmed/declined/refunded` | `paymentId, registrationId, amount, currency: "BRL"` |
+| `registration.payment.requested` | `registrationId, amountCents, currency: "BRL"` (cobrança criada, aguardando o participante) |
+| `payment.confirmed/declined/refunded` | `paymentId, registrationId, amountCents, currency: "BRL"` |
 | `attendance.checked_in` | `participantId, targetId, checkedInAt` |
 
-O Payment **não está implementado**. O Reports não estima receita pelo preço das
-inscrições: sem eventos Payment, a receita é zero. O contrato de `payment.refunded`
+Valores chegam em centavos (`amountCents`), como o Payment publica, e são projetados
+em reais. O Reports não estima receita pelo preço das inscrições: sem eventos do
+Payment, a receita é zero. O contrato de `payment.refunded`
 representa reembolso **integral** e deve repetir o valor original; reembolsos parciais
 precisariam de um contrato próprio antes de serem integrados. Um reembolso recebido
 antes da confirmação é preservado, sem receita líquida nem regressão posterior.
@@ -108,8 +109,9 @@ make smoke-reports
 
 O smoke cria organizações e participantes próprios, eventos e atividades reais,
 inscrições e check-in pelo gateway. Verifica isolamento, atualização de vagas, série
-UTC, duplicatas, persistência após reiniciar Reports e receita líquida. Somente os
-eventos do Payment são simulados, pois esse serviço ainda não existe.
+UTC, duplicatas, persistência após reiniciar Reports e receita líquida. O pagamento
+e o estorno passam pelo Payment real (checkout do provedor simulado); só a
+reentrega duplicada é publicada pelo smoke. Sem o Payment no cluster, essa parte é pulada.
 Os eventos de teste são cancelados ao final; contas e histórico permanecem.
 Não execute esse smoke durante uso compartilhado sem combinar o reinício do Reports.
 

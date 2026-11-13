@@ -38,6 +38,7 @@ for (const price of [0, 25.50]) {
       available: price ? 5 : 4, revision: 1,
     });
     assert.equal(messages.some(message => message.type === 'registration.catalog.requested'), price === 0);
-    assert.equal(messages.some(message => message.type === 'registration.payment.requested'), price > 0);
+    // A cobrança é criada por POST /payments fora da transação (CheckoutService), não por evento.
+    assert.ok(!messages.some(message => message.type === 'registration.payment.requested'));
   });
 }

@@ -245,8 +245,8 @@ export function EventDetailPage() {
       toast(result.status === "confirmed" ? "Inscrição no evento confirmada"
         : result.status === "waitlisted" ? "Você entrou na lista de espera"
         : result.status === "pending_catalog" ? "Solicitação enviada. Aguardando confirmação do catálogo."
-        : "Inscrição aguardando pagamento.")
-      navigate("/app/inscricoes")
+        : "Vaga reservada. Conclua o pagamento em até 15 minutos.")
+      navigate(result.status === "pending_payment" ? `/app/pagamentos/${result.id}` : "/app/inscricoes")
     },
     onError: error => toast(error.message, "error"),
   })
@@ -378,7 +378,7 @@ export function EventDetailPage() {
               onClick={() => user ? registration.mutate() : navigate(`/login?redirect=/eventos/${eventId}`)}>
               {registration.isPending ? "Processando…" : event.available === 0 && event.waitlistEnabled ? "Entrar na lista de espera" : "Inscrever-se no evento"}
             </Button>
-            <p className="mt-3 text-xs text-[#7a8699]">Inscrição no evento não inclui atividades. Reservas pagas aguardam o Payment e expiram em 15 minutos.</p>
+            <p className="mt-3 text-xs text-[#7a8699]">Inscrição no evento não inclui atividades. Reservas pagas expiram em 15 minutos sem pagamento.</p>
             <Button
               className="mt-6 w-full"
               onClick={() =>
@@ -418,7 +418,7 @@ export function ActivityDetailPage() {
           ? "Inscrição confirmada"
           : result.status === "waitlisted" ? "Você entrou na lista de espera"
           : result.status === "pending_catalog" ? "Solicitação enviada. Aguardando confirmação do catálogo."
-          : "Reserva criada. Pagamento aguardando o serviço Payment.",
+          : "Vaga reservada. Conclua o pagamento em até 15 minutos.",
       )
       navigate(
         result.status === "pending_payment"
@@ -495,7 +495,7 @@ export function ActivityDetailPage() {
             </p>
             <p className="mt-1 text-xs text-[#8490a3]">
               {activity.price
-                ? "Reserva pendente até a integração do Payment"
+                ? "Pagamento no checkout do provedor; a vaga fica reservada por 15 minutos"
                 : "Sem cobrança"}
             </p>
             <div className="my-5 h-px bg-[#e5e9f0]" />

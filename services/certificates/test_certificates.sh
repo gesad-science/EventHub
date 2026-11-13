@@ -124,11 +124,13 @@ connection = pika.BlockingConnection(pika.ConnectionParameters(
 channel = connection.channel()
 channel.confirm_delivery()
 now = datetime.now(timezone.utc).isoformat()
+registration = str(uuid.uuid4())
+# Mesmo formato que o Registration publica (Checkin exige kind).
 channel.basic_publish("eventhub.events", "registration.confirmed", json.dumps({
     "eventId": str(uuid.uuid4()), "type": "registration.confirmed", "version": 1, "occurredAt": now,
     "traceparent": None,
-    "payload": {"id": str(uuid.uuid4()), "participantId": participant, "eventId": event,
-                "activityId": activity, "status": "confirmed"},
+    "payload": {"id": registration, "registrationId": registration, "participantId": participant,
+                "eventId": event, "activityId": activity, "kind": "activity", "status": "confirmed"},
 }).encode(), pika.BasicProperties(content_type="application/json", delivery_mode=2))
 channel.basic_publish("eventhub.events", "attendance.checked_in", json.dumps({
     "eventId": str(uuid.uuid4()), "type": "attendance.checked_in", "version": 1, "occurredAt": now,

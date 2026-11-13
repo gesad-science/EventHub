@@ -36,7 +36,7 @@ test('pagamento divergente não avança nem publica confirmação', async () => 
   const { row, calls, repo, registrations } = fixture();
   const service = new PaymentResultsService(repo, registrations);
   await assert.rejects(service.consume({}, 'payment.confirmed', {
-    registrationId: row.id, paymentId: randomUUID(), amount: 9, currency: 'BRL',
+    registrationId: row.id, paymentId: randomUUID(), amountCents: 900, currency: 'BRL',
   }), /Valor do pagamento/);
   assert.deepEqual(calls, []);
 });
@@ -47,17 +47,28 @@ test('pagamento aprovado avança; negado fecha a inscrição', async () => {
     // O repositório retorna um novo valor ao reler, como faz o Prisma.
     repo.findRegistration = async () => ({ ...row });
     await new PaymentResultsService(repo, registrations).consume({}, type, {
-      registrationId: row.id, paymentId: randomUUID(), amount: 10, currency: 'BRL',
+      registrationId: row.id, paymentId: randomUUID(), amountCents: 1000, currency: 'BRL',
     });
     assert.deepEqual(calls, ['payment', expected]);
   }
+});
+
+test('aceita o payload completo publicado pelo Payment', async () => {
+  const { row, calls, repo, registrations } = fixture();
+  repo.findRegistration = async () => ({ ...row, price: '10.00' });
+  await new PaymentResultsService(repo, registrations).consume({}, 'payment.confirmed', {
+    paymentId: randomUUID(), registrationId: row.id, userId: row.user_id, activityId: null, eventId: row.event_id,
+    orgId: randomUUID(), amountCents: 1000, currency: 'BRL', status: 'CONFIRMED',
+    confirmedAt: new Date().toISOString(), late: false,
+  });
+  assert.deepEqual(calls, ['payment', 'advance']);
 });
 
 test('pagamento tardio solicita reembolso, sem reativar inscrição cancelada', async () => {
   const { row, calls, repo, registrations } = fixture('cancelled');
   repo.findRegistration = async () => ({ ...row });
   await new PaymentResultsService(repo, registrations).consume({}, 'payment.confirmed', {
-    registrationId: row.id, paymentId: randomUUID(), amount: 10, currency: 'BRL',
+    registrationId: row.id, paymentId: randomUUID(), amountCents: 1000, currency: 'BRL',
   });
   assert.deepEqual(calls, ['payment', 'registration.refund_requested']);
 });
@@ -95,7 +106,7 @@ test('pagamento após expiração tenta recuperar vaga; sem vaga, solicita reemb
     repo.findRegistration = async () => ({ ...row });
     registrations.recoverExpired = async () => { calls.push('recover'); return available; };
     await new PaymentResultsService(repo, registrations).consume({}, 'payment.confirmed', {
-      registrationId: row.id, paymentId: randomUUID(), amount: 10, currency: 'BRL',
+      registrationId: row.id, paymentId: randomUUID(), amountCents: 1000, currency: 'BRL',
     });
     assert.deepEqual(calls, available ? ['payment', 'recover'] : ['payment', 'recover', 'registration.refund_requested']);
   }

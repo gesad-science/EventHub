@@ -47,8 +47,11 @@ capacidade e ocupação são configuradas no Registration, não por PATCH do Cat
 Isso também vale para a capacidade das atividades. Capacidade nula preserva
 eventos/atividades ilimitados; valores finitos devem ser inteiros positivos.
 As inscrições retornam `kind` (`event` ou `activity`), `eventId`, `activityId`
-(nulo para evento), preço e estado. Não existe endpoint público para confirmar
-pagamento: o Payment será integrado em uma entrega futura.
+(nulo para evento), preço, estado e `checkoutUrl` (página de pagamento do
+provedor, preenchida somente em `pending_payment` com cobrança criada). Não existe
+endpoint público para confirmar pagamento: o resultado vem do Payment.
+Com o Payment indisponível, `POST /api/v1/registrations` de destino pago responde
+503 e libera a vaga; repetir a mesma `Idempotency-Key` tenta novamente.
 
 Estados: `pending_catalog`, `pending_payment`, `waitlisted`, `confirmed`,
 `cancelled`, `expired`, `declined`. Novos pedidos gratuitos retornam

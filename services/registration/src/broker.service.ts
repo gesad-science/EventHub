@@ -6,6 +6,7 @@ import { RegistrationService } from './registration.service';
 import { ConfirmationService } from './confirmation.service';
 import { PaymentResultsService } from './payment-results.service';
 import { WaitlistService } from './waitlist.service';
+import { CheckoutService } from './checkout.service';
 
 const envelopeSchema = z.object({
   eventId: z.uuid(), type: z.string(), occurredAt: z.iso.datetime({ offset: true }), payload: z.record(z.string(), z.unknown()),
@@ -28,18 +29,20 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
   private stopping = false;
   private worker?: Promise<void>;
   private expirationWorker?: Promise<void>;
+  private checkoutWorker?: Promise<void>;
   private connection?: ChannelModel;
   constructor(private readonly repo: RegistrationRepository, private readonly service: RegistrationService,
     private readonly confirmations: ConfirmationService, private readonly payments: PaymentResultsService,
-    private readonly waitlist: WaitlistService) {}
+    private readonly waitlist: WaitlistService, private readonly checkouts: CheckoutService) {}
   async onModuleInit() {
     await this.repo.replayRegistrations();
     this.worker = this.run();
     this.expirationWorker = this.runExpiration();
+    this.checkoutWorker = this.runCheckouts();
   }
   async onModuleDestroy() {
     this.stopping = true;
-    await Promise.all([this.worker, this.expirationWorker]);
+    await Promise.all([this.worker, this.expirationWorker, this.checkoutWorker]);
   }
   private async run() {
     while (!this.stopping) {
@@ -156,6 +159,18 @@ export class BrokerService implements OnModuleInit, OnModuleDestroy {
         this.log.error('Falha no job de expiração; nova tentativa em um segundo', error);
       }
       await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  // Separado da expiração: um Payment lento não pode atrasar a liberação de vagas vencidas.
+  private async runCheckouts() {
+    while (!this.stopping) {
+      let claimed = 0;
+      try {
+        claimed = await this.checkouts.sweep();
+      } catch (error) {
+        this.log.error('Falha ao criar cobranças pendentes; nova tentativa em um segundo', error);
+      }
+      await new Promise(resolve => setTimeout(resolve, claimed ? 100 : 1000));
     }
   }
 }

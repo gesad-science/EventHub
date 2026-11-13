@@ -46,14 +46,14 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 | Serviço | Publica | Consome |
 |---|---|---|
 | Catalog | `catalog.activity.published/updated`, `catalog.event.cancelled` | `registration.seats.changed` |
-| Registration | `registration.created/confirmed/cancelled/expired/payment_failed/waitlisted/promoted/seats.changed/refund_requested` | `catalog.activity.*`, `catalog.event.cancelled`, `payment.confirmed/declined` |
+| Registration | `registration.confirmed/cancelled/expired/declined/waitlisted/promoted/updated/seats.changed/refund_requested/catalog.requested/payment.requested` | `catalog.activity.*`, `catalog.event.*`, `catalog.registration.*`, `payment.confirmed/declined`, `attendance.checked_in` |
 | Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/refund_requested` |
 | Notification | — | `registration.*`, `payment.*`, `catalog.event.cancelled`, `certificate.issued` |
 | Checkin | `attendance.checked_in` | `registration.confirmed/cancelled` |
 | Certificates | `certificate.issued` | `attendance.checked_in`, `catalog.activity.*`, `catalog.event.*`, `registration.confirmed/cancelled` |
 | Reports | — | `#` |
 
-Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payload }`. Quem consome deduplica pelo `eventId` (tabela `processed_events`).
+Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payload }`. Quem consome deduplica pelo `eventId` (tabela `processed_events`). Eventos `registration.*` levam `registrationId`; valores em dinheiro vão sempre em centavos (`amountCents`). `registration.payment.requested` é um fato (a cobrança já existe no Payment, com `checkoutUrl`), não um pedido ao Payment.
 
 ## Decisões principais
 

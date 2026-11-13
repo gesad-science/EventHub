@@ -173,12 +173,13 @@ retornam **409**. Capacidade de atividade é alterada por
 `PATCH /api/v1/registrations/activities/{id}/capacity`, não pelo Catalog.
 
 Com `price` maior que zero, a inscrição fica `pending_payment`; evento e atividade
-possuem pagamentos separados. Payment ainda não existe, portanto não há endpoint
-de aprovação. As reservas expiram em 15 minutos, liberando vagas. Uma atividade
+possuem pagamentos separados. A resposta traz o `checkoutUrl` do Payment: abra-o
+no navegador e pague com `4242 4242 4242 4242` (aprova) ou `1111 1111 1111 1111`
+(recusa). Sem pagamento, as reservas expiram em 15 minutos, liberando vagas. Uma atividade
 gratuita de evento pago também aguarda a confirmação do evento.
 Enquanto aguarda pagamento, a reserva bloqueia capacidade no Registration, mas
 não altera a disponibilidade pública do Catalog. O contrato de mensagens e as
-regras de reembolso estão no [README](../README.md#contrato-assíncrono-de-pagamentos-e-confirmação).
+regras de reembolso estão no [README](../README.md#pagamentos-e-confirmação).
 Consultas públicas usam CQRS e são eventualmente consistentes após CRUD.
 
 Para a validação automática com três réplicas:

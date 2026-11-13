@@ -263,17 +263,21 @@ class NotificationTests(unittest.TestCase):
     def test_payment_before_registration_waits_then_uses_order_projection(self):
         self.profile()
         self.target_message()
-        payment = {"registrationId": str(self.reg), "paymentId": str(uuid.uuid4()), "amount": 25.50, "currency": "BRL"}
+        payment = {"registrationId": str(self.reg), "paymentId": str(uuid.uuid4()), "amountCents": 2550, "currency": "BRL"}
         self.publish("payment.confirmed", payment)
         self.delivery.deliver_one()
         self.assertEqual(self.jobs()[0]["status"], "waiting")
         self.publish("registration.payment.requested", {"registrationId": str(self.reg), "participantId": str(self.person),
-                     "eventId": str(self.target), "targetId": str(self.target), "amount": 25.50, "currency": "BRL"})
+                     "eventId": str(self.target), "targetId": str(self.target), "amountCents": 2550, "currency": "BRL",
+                     "checkoutUrl": "http://localhost:8080/provider/checkout/chk_1"})
         self.due()
         self.deliver_all()
         self.assertEqual(len(self.sender.messages), 2)
         approved = next(message for message in self.sender.messages if "aprovado" in str(message["Subject"]))
         self.assertIn("R$ 25,50", approved.get_body(preferencelist=("plain",)).get_content())
+        pending = next(message for message in self.sender.messages if "pendente" in str(message["Subject"]))
+        self.assertIn("Pagar: http://localhost:8080/provider/checkout/chk_1",
+                      pending.get_body(preferencelist=("plain",)).get_content())
         self.publish("payment.confirmed", payment)
         self.deliver_all()
         self.assertEqual(len(self.sender.messages), 2)
@@ -340,7 +344,7 @@ class NotificationTests(unittest.TestCase):
         self.registration("registration.promoted", "pending_catalog")
         for outcome in ("confirmed", "declined", "refunded"):
             self.publish(f"payment.{outcome}", {"paymentId": str(uuid.uuid4()), "registrationId": str(self.reg),
-                         "amount": 25.50, "currency": "BRL"})
+                         "amountCents": 2550, "currency": "BRL"})
         self.deliver_all()
         self.assertEqual(len(self.sender.messages), 9)
 
@@ -354,7 +358,11 @@ class NotificationTests(unittest.TestCase):
             self.assertEqual(db.execute(text("SELECT count(*) FROM processed_events")).scalar_one(), 0)
         with self.assertRaises(ValidationError):
             self.publish("payment.confirmed", {"registrationId": str(self.reg), "paymentId": str(uuid.uuid4()),
-                         "amount": float("inf"), "currency": "BRL"})
+                         "amountCents": 0, "currency": "BRL"})
+        with self.assertRaises(ValidationError):
+            # Contrato antigo, com valor em reais, não é aceito em silêncio.
+            self.publish("payment.confirmed", {"registrationId": str(self.reg), "paymentId": str(uuid.uuid4()),
+                         "amount": 25.50, "currency": "BRL"})
 
     def test_template_escapes_html_and_subject_newlines(self):
         self.profile()

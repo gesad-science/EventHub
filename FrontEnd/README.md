@@ -3,14 +3,14 @@
 Aplicação React/Vite para consultar e administrar eventos acadêmicos.
 O catálogo, a identidade e as inscrições usam serviços reais pelo Traefik.
 O Registration controla vagas em PostgreSQL e atualiza a projeção do catálogo
-pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendentes
-e expiram após 15 minutos, sem aprovação simulada. Certificados usam o serviço
-real (listagem e download da imagem PNG). Check-in usa o serviço Go com CouchDB;
-notificações ainda exibem estados vazios.
+pelo RabbitMQ. Inscrições pagas recebem um `checkoutUrl` do Payment e são pagas
+na página do provedor simulado; sem pagamento, expiram após 15 minutos.
+Certificados usam o serviço real (listagem e download da imagem PNG). Check-in
+usa o serviço Go com CouchDB; notificações ainda exibem estados vazios.
 Dashboard e Relatórios consultam o serviço Reports real a cada 5 segundos: inscrições
 recentes (30 dias UTC), receita líquida, ocupação e presença por organização.
 Eventos e atividades têm indicadores separados. Receita só aparece após eventos
-Payment confirmados, nunca por estimativa; esse serviço ainda não existe.
+Payment confirmados, nunca por estimativa.
 
 ## Executar localmente
 
@@ -155,9 +155,10 @@ make smoke-registration
 ```
 
 O teste cria 200 contas e eventos de teste, verifica exatamente 50 confirmações
-após resposta do Catalog, FIFO, ordens e resultados de pagamento pelo RabbitMQ,
-deduplicação, reembolsos, cascata e expiração. Não implementa nem simula Payment
-no navegador. Pausa temporariamente o Catalog e restaura uma réplica; execute
+após resposta do Catalog, FIFO, deduplicação, cascata e expiração. Os cenários
+pagos usam o Payment real e pagam pelo checkout do provedor simulado (aprovação,
+recusa, estorno e Payment fora do ar); são pulados se o Payment não estiver no
+cluster. Pausa temporariamente o Catalog e o Payment e restaura as réplicas; execute
 somente quando ninguém mais estiver usando o cluster. Para validar a expiração sem esperar 15 minutos, antecipa
 somente o prazo da reserva criada no próprio teste via `kubectl exec`.
 Contas e eventos cancelados permanecem no banco.

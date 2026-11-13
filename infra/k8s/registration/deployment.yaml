@@ -31,6 +31,11 @@ spec:
                 secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
             - name: RABBITMQ_URL
               value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq:5672
+            # Chamada síncrona ao Payment (POST /payments), com circuit breaker.
+            - name: PAYMENT_URL
+              value: http://payment
+            - name: PAYMENT_TIMEOUT_MS
+              value: "2000"
           readinessProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5

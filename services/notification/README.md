@@ -12,7 +12,7 @@ Não há envio de e-mails reais para a internet.
 | `registration.confirmed` | Inscrição confirmada, em evento ou atividade |
 | `registration.cancelled/expired/declined` | Cancelamento, expiração da reserva ou inscrição não confirmada |
 | `registration.waitlisted/promoted` | Lista de espera / vaga disponível, sem anunciar confirmação prematura |
-| `registration.payment.requested` | Pagamento pendente, sem confirmar a inscrição |
+| `registration.payment.requested` | Pagamento pendente, com valor e link do checkout (`checkoutUrl`), sem confirmar a inscrição |
 | `payment.confirmed/declined/refunded` | Aprovação, recusa ou reembolso integral |
 | `attendance.checked_in` | Presença registrada |
 | `certificate.issued/deleted` | Certificado disponível / removido e código invalidado |
@@ -21,8 +21,11 @@ Não há envio de e-mails reais para a internet.
 Os e-mails têm versões texto e HTML em português, nome e endereço reais projetados
 do Identity, título do destino e links para inscrições/certificados. Um certificado
 emitido inclui o link público de validação. Exclusão e reemissão geram avisos distintos.
-Pagamentos não são estimados nem simulados pelo serviço: o Payment ainda não existe;
-somente o smoke publica mensagens do contrato para verificar essa integração.
+Pagamentos não são estimados nem simulados pelo serviço. Os valores chegam em
+centavos (`amountCents`), como o Payment publica: `registration.payment.requested`
+(Registration, depois de criar a cobrança) traz `registrationId`, `participantId`,
+`eventId`, `targetId`, `amountCents`, `currency` e `checkoutUrl`; `payment.*` traz
+`paymentId`, `registrationId`, `amountCents` e `currency`.
 
 ## Histórico, ordenação e deduplicação
 

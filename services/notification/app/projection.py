@@ -1,6 +1,5 @@
 import json
 import uuid
-from decimal import Decimal
 from typing import Literal
 
 from pydantic import AliasChoices, AwareDatetime, BaseModel, Field
@@ -41,18 +40,21 @@ class Registration(BaseModel):
 
 
 class Order(BaseModel):
+    """registration.payment.requested: cobrança criada no Payment, aguardando o participante."""
     registrationId: uuid.UUID
     participantId: uuid.UUID
     eventId: uuid.UUID
     targetId: uuid.UUID
-    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    amountCents: int = Field(gt=0, le=100_000_000)
     currency: Literal["BRL"]
+    checkoutUrl: str | None = None
 
 
 class Payment(BaseModel):
+    """payment.confirmed/declined/refunded, como o Payment publica (valores em centavos)."""
     registrationId: uuid.UUID
     paymentId: uuid.UUID
-    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    amountCents: int = Field(gt=0, le=100_000_000)
     currency: Literal["BRL"]
 
 

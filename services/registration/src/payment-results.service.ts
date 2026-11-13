@@ -1,10 +1,11 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { RegistrationRepository, Transaction } from './repository';
-import { RegistrationService } from './registration.service';
+import { RegistrationService, toCents } from './registration.service';
 
+// Payload publicado pelo Payment (services/payment/app/repo.py:event_payload).
 const resultSchema = z.object({
-  registrationId: z.uuid(), paymentId: z.uuid(), amount: z.number().positive(), currency: z.literal('BRL'),
+  registrationId: z.uuid(), paymentId: z.uuid(), amountCents: z.number().int().positive(), currency: z.literal('BRL'),
 });
 
 @Injectable()
@@ -18,7 +19,7 @@ export class PaymentResultsService {
     if (!initial) throw new NotFoundException('Pagamento sem inscrição correspondente.');
     await this.repo.snapshot(db, initial.event_id, true);
     const row = await this.repo.findRegistration(db, initial.id);
-    if (Number(row.price) !== result.amount) throw new Error('Valor do pagamento difere da ordem.');
+    if (toCents(row.price) !== result.amountCents) throw new Error('Valor do pagamento difere da inscrição.');
     const accepted = type === 'payment.confirmed';
     if (!await this.repo.paymentResult(db, row, result.paymentId, accepted)) return;
     if (accepted && row.status === 'expired' && !row.payment_id

@@ -74,11 +74,11 @@ async function account(label, role = 'participant') {
   }, 'login');
   return { ...(await expect(200, 'GET', '/auth/me', undefined, token)), token, email };
 }
-async function event(label, price = 0) {
+async function event(label, price = 0, startsInMs = -60000) {
   const result = await expect(201, 'POST', '/api/v1/events', {
     title: `Notification ${label} ${run}`, description: 'Smoke de e-mails reais no Mailpit.',
     modality: 'ONLINE', online_url: 'https://example.com', capacity: 10, price,
-    starts_at: new Date(Date.now() - 60000).toISOString(),
+    starts_at: new Date(Date.now() + startsInMs).toISOString(),
     ends_at: new Date(Date.now() + 7200000).toISOString(),
   }, organizer.token);
   events.push(result.id);
@@ -150,6 +150,28 @@ function publish(envelopes) {
         await channel.close();}finally{await connection.close();}})().catch(error=>{console.error(error);process.exitCode=1;});`,
   });
 }
+const APPROVE = '4242 4242 4242 4242', DECLINE = '1111 1111 1111 1111';
+// Paga pelo checkout hospedado do provedor simulado, como o navegador do participante.
+async function pay(registration, cardNumber) {
+  const result = await http('POST', `${new URL(registration.checkoutUrl).pathname}/pay`, { cardNumber });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  return result.data.status;
+}
+async function charge(registration, user) {
+  let found;
+  await until(async () => {
+    [found] = await expect(200, 'GET', `/payments?registrationId=${registration.id}`, undefined, user.token);
+    return found?.status === 'CONFIRMED';
+  }, 'cobranca confirmada no Payment');
+  return found;
+}
+// Mesmo payload que o Payment publica (services/payment/app/repo.py:event_payload).
+function paymentEvent(type, payment) {
+  return { eventId: randomUUID(), type, version: 1, occurredAt: new Date().toISOString(), traceparent: null,
+    payload: { paymentId: payment.id, registrationId: payment.registrationId, userId: payment.userId,
+      activityId: payment.activityId, eventId: payment.eventId, orgId: payment.orgId, amountCents: payment.amountCents,
+      currency: payment.currency, status: payment.status, confirmedAt: payment.confirmedAt, late: false } };
+}
 function scale(name, count) {
   kubectl('scale', `deployment/${name}`, `--replicas=${count}`);
   if (count > 0) kubectl('rollout', 'status', `deployment/${name}`, '--timeout=180s');
@@ -196,23 +218,31 @@ try {
   await emails(ana, `Certificado emitido: ${free.title}`, 2);
   console.log('ok: confirmacao, presenca, certificado real, remocao e nova emissao');
 
-  const paid = await event('Pago', 25.50);
-  const order = await register(ana, paid.id);
-  await emails(ana, `Pagamento pendente: ${paid.title}`);
-  const approved = { eventId: randomUUID(), type: 'payment.confirmed', version: 1,
-    occurredAt: new Date().toISOString(), traceparent: null,
-    payload: { registrationId: order.id, paymentId: randomUUID(), amount: 25.50, currency: 'BRL' } };
-  publish([approved, approved, { ...approved, eventId: randomUUID() }]);
-  await emails(ana, `Pagamento aprovado: ${paid.title}`);
-  await emails(ana, `Inscrição confirmada: ${paid.title}`);
-  publish([{ ...approved, eventId: randomUUID(), type: 'payment.refunded', occurredAt: new Date().toISOString() }]);
-  await emails(ana, `Pagamento reembolsado: ${paid.title}`);
-  const declinedOrder = await register(bruno, paid.id);
-  publish([{ ...approved, eventId: randomUUID(), type: 'payment.declined', occurredAt: new Date().toISOString(),
-    payload: { ...approved.payload, registrationId: declinedOrder.id, paymentId: randomUUID() } }]);
-  await emails(bruno, `Pagamento recusado: ${paid.title}`);
-  await emails(bruno, `Inscrição não confirmada: ${paid.title}`);
-  console.log('ok: contrato Payment simulado, estados e deduplicacao de mensagens');
+  if ((await http('GET', '/health/payment')).status !== 200) {
+    console.log('skip: Payment nao responde no gateway (/health/payment); e-mails de pagamento nao verificados');
+  } else {
+    // Começa no futuro: o participante só pode cancelar (e ser estornado) antes do início.
+    const paid = await event('Pago', 25.50, 3600000);
+    const order = await register(ana, paid.id);
+    assert.ok(order.checkoutUrl, 'Inscricao paga sem checkoutUrl');
+    const pending = (await emails(ana, `Pagamento pendente: ${paid.title}`))[0];
+    const text = mailpit(ana.email, pending.ID).Text;
+    assert.ok(text.includes(`Pagar: ${order.checkoutUrl}`) && text.includes('R$ 25,50'), text);
+    assert.equal(await pay(order, APPROVE), 'approved');
+    await emails(ana, `Pagamento aprovado: ${paid.title}`);
+    await emails(ana, `Inscrição confirmada: ${paid.title}`);
+    // Reentrega do pagamento real (mesmo eventId e outro eventId) nao duplica e-mails.
+    const approved = paymentEvent('payment.confirmed', await charge(order, ana));
+    publish([approved, approved, { ...approved, eventId: randomUUID() }]);
+    await expect(200, 'POST', `/api/v1/registrations/${order.id}/cancel`, undefined, ana.token);
+    await emails(ana, `Pagamento reembolsado: ${paid.title}`);
+    await emails(ana, `Pagamento aprovado: ${paid.title}`);
+    const declinedOrder = await register(bruno, paid.id);
+    assert.equal(await pay(declinedOrder, DECLINE), 'declined');
+    await emails(bruno, `Pagamento recusado: ${paid.title}`);
+    await emails(bruno, `Inscrição não confirmada: ${paid.title}`);
+    console.log('ok: Payment real (checkout aprovado/recusado e estorno), link no e-mail e deduplicacao');
+  }
 
   const outage = await event('Recuperacao');
   notificationStopped = true;

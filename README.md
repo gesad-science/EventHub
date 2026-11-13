@@ -33,8 +33,8 @@ Outros comandos:
 | `make test-catalog-events` | testa publicação, rollback e recuperação do outbox no cluster |
 | `make test-catalog-cqrs` | verifica isolamento dos modelos de comandos e consultas e atualização das projeções |
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
-| `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, pagamentos pelo broker, cascata e expiração |
-| `make test-registration` | testes unitários do protocolo de confirmação, pagamentos e fila |
+| `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, cascata, expiração e o fluxo pago com o Payment real (aprovação, recusa, estorno e Payment fora do ar) |
+| `make test-registration` | testes unitários do protocolo de confirmação, pagamentos, circuit breaker e fila |
 | `make smoke-checkin` | presença real em evento e atividade, três réplicas, duplicatas, recusas, recuperação e certificado RF10 |
 | `make test-catalog-checkin` | regras de período exato, cancelamento e correlação do check-in |
 | `make test-checkin` | testes Go com race detector e vet em container, sem Go no host |
@@ -57,9 +57,11 @@ Outros comandos:
 
 Para a validação de concorrência, escale Registration para três réplicas antes
 de `make smoke-registration`. Esse teste também pausa temporariamente o Catalog
-e restaura uma réplica para verificar a recuperação pelo broker; não o execute
-enquanto outras pessoas estiverem usando o ambiente. Contas e eventos cancelados
-de teste permanecem no banco; a fila observadora é exclusiva e removida ao final.
+e o Payment e restaura as réplicas para verificar a recuperação; não o execute
+enquanto outras pessoas estiverem usando o ambiente. Os cenários pagos exigem o
+Payment e o Fake Provider no cluster; sem `GET /health/payment`, eles são pulados.
+Contas e eventos cancelados de teste permanecem no banco; a fila observadora é
+exclusiva e removida ao final.
 
 Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`, fora do git; o repositório só tem os `.example`). As credenciais do RabbitMQ estão em `infra/k8s/secrets/rabbitmq.env`.
 
@@ -83,7 +85,7 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | identity | TS / Fastify + `pg` + `jose` | cadastro, login, emissão do JWT RS256, JWKS público |
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
-| registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
+| registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, FIFO, confirmação assíncrona, cobrança no Payment (HTTP com circuit breaker), cancelamento, outbox e expiração |
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
 | certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
 | reports | Python / FastAPI + PostgreSQL | projeção CQRS de inscrições, pagamentos, vagas e comparecimento por organização (RF11) |
@@ -119,9 +121,9 @@ Catalog valida o destino, aplica a projeção e responde com
 a resposta aceita e correlacionada confirma a inscrição. Atividades aguardam
 a confirmação do evento pai. Repetir uma chave idempotente retorna o estado atual.
 
-Pagamentos de evento e atividade são separados; o Payment ainda não existe,
-portanto inscrições pagas ficam pendentes e expiram em 15 minutos. Reservas
-pendentes bloqueiam vagas **somente no Registration**: antes da aprovação,
+Pagamentos de evento e atividade são separados: cada inscrição paga tem a sua
+cobrança no Payment e o seu `checkoutUrl`. Reservas pendentes expiram em 15
+minutos e bloqueiam vagas **somente no Registration**: antes da aprovação,
 nenhum pedido da inscrição paga é enviado ao Catalog. A disponibilidade pública
 pode, portanto, mostrar vagas já reservadas; não garante aceitação de uma inscrição.
 Organizadores podem definir o total ocupado, nunca inferior às confirmações
@@ -136,18 +138,46 @@ somente então. Uma atividade em espera não cria inscrição no evento até a p
 Cancelamento pelo participante é permitido antes do início do destino;
 cancelamento do evento pela organização sempre cancela as inscrições associadas.
 
-### Contrato assíncrono de pagamentos e confirmação
+### Pagamentos e confirmação
 
-Não há chamada HTTP Registration → Payment nesta implementação. As ordens ficam
-em `q.payment` até um futuro consumidor processá-las; não há endpoint de aprovação
-fictícia. Os testes publicam resultados diretamente no broker, sem implementar Payment.
+Inscrição paga (preço maior que zero):
+
+1. O Registration reserva a vaga (`pending_payment`, prazo de 15 minutos) e fecha a transação.
+2. Fora da transação, chama `POST /payments` no Service `payment` (contrato em
+   `services/payment/README.md`): valor em centavos (`amountCents`), `expiresAt`
+   igual ao prazo da reserva e `traceparent` repassado. Timeout de 2 s e circuit
+   breaker (`opossum`). O lock do evento não fica preso durante a chamada.
+3. A resposta (**202**) traz o `checkoutUrl`, e o participante paga na página do
+   provedor. `GET /api/v1/registrations/{id}` devolve o mesmo `checkoutUrl`
+   enquanto a inscrição estiver em `pending_payment`.
+4. O resultado chega pelo RabbitMQ: `payment.confirmed` move a inscrição para
+   `pending_catalog` (segue a confirmação pelo Catalog); `payment.declined` libera
+   a vaga (`declined`) e encerra as dependentes.
+
+Falhas:
+
+- **Payment fora do ar, lento, com 5xx ou breaker aberto:** a requisição responde
+  **503**. As inscrições criadas por ela viram `declined`, a vaga é liberada e a
+  `Idempotency-Key` é esquecida: repetir a mesma requisição tenta de novo. Uma
+  recusa 4xx do Payment responde **502**, com a mesma compensação. O estado do
+  breaker aparece em `GET /health` do Registration (`paymentBreaker`).
+- **Promoção paga da lista de espera** (ou cobrança não criada por queda do
+  processo): um worker com `FOR UPDATE SKIP LOCKED` cria a cobrança e grava o
+  `checkoutUrl`, que aparece em "Minhas inscrições" e no e-mail do Notification.
+  Sem Payment, a reserva expira.
+- **Expiração e cancelamento:** `registration.expired` e `registration.cancelled`
+  fazem o Payment cancelar o checkout ou estornar o que já foi pago.
+
+Configuração: `PAYMENT_URL` (padrão `http://payment`), `PAYMENT_TIMEOUT_MS`
+(2000), `PAYMENT_BREAKER_VOLUME` (5) e `PAYMENT_BREAKER_RESET_MS` (10000).
 
 Todos os eventos usam `{eventId, type, version: 1, occurredAt, traceparent, payload}`:
 
 | Routing key | Payload |
 |---|---|
-| `registration.payment.requested` | `registrationId`, `participantId`, `eventId`, `targetId`, `amount`, `currency: "BRL"`, `expiresAt` |
-| `payment.confirmed` / `payment.declined` | `registrationId`, `paymentId` (UUID), `amount` (igual ao preço capturado), `currency: "BRL"` |
+| `registration.payment.requested` | `registrationId`, `participantId`, `eventId`, `targetId`, `activityId`, `kind`, `paymentId`, `checkoutUrl`, `amountCents`, `currency`, `expiresAt`. Fato publicado depois de a cobrança existir no Payment (requisição ou worker); consumido por Notification (e-mail com o link) e Reports (pagamento pendente) |
+| `registration.confirmed` / `.cancelled` / `.expired` / `.declined` / `.waitlisted` / `.promoted` | inscrição + `registrationId`, `status` |
+| `payment.confirmed` / `payment.declined` (Payment) | `paymentId`, `registrationId`, `userId`, `activityId`, `eventId`, `orgId`, `amountCents`, `currency`, `status`; `confirmedAt` e `late` ou `reason` |
 | `registration.catalog.requested` | `registrationId`, `participantId`, `targetId`, `kind`, `eventId`, `capacity`, `occupied`, `reserved`, `revision` |
 | `catalog.registration.accepted` / `.rejected` | `registrationId`, `requestId` (eventId do pedido), `reason` |
 | `registration.refund_requested` | `registrationId`, `paymentId`, `reason` |
@@ -161,6 +191,11 @@ inscrição ativa ou destino indisponível, solicita reembolso. Inscrições can
 não são reativadas. Pagamentos adicionais e cancelamentos de inscrições já pagas
 também solicitam reembolso.
 Consumidores deduplicam `eventId`; resultados de pagamento deduplicam `paymentId`.
+
+O `make smoke-registration` paga pelo checkout do Fake Provider (`4242…` aprova,
+`1111…` recusa). Só as corridas de pagamento tardio (pagar depois de cancelar ou
+expirar), que o provedor não reproduz de forma determinística, são simuladas
+publicando `payment.confirmed` com `late: true` no formato do Payment.
 
 As APIs internas antigas de reserva/liberação no Catalog foram removidas,
 assim como os mocks de inscrições e o checkout com aprovação fictícia.

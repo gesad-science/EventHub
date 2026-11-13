@@ -55,9 +55,14 @@ class Attendance(BaseModel):
 
 
 class PaymentOrder(BaseModel):
+    """Valores em centavos, como Registration e Payment publicam; a projeção guarda reais."""
     registrationId: uuid.UUID
-    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    amountCents: int = Field(gt=0, le=100_000_000)
     currency: Literal["BRL"]
+
+    @property
+    def amount(self) -> Decimal:
+        return Decimal(self.amountCents) / 100
 
 
 class Payment(PaymentOrder):

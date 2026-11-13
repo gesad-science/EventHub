@@ -15,7 +15,13 @@ export interface RegistrationRow {
   kind: 'event' | 'activity'; status: string; price: Prisma.Decimal;
   created_at: Date; expires_at: Date | null; checked_in: boolean;
   request_id: string | null; payment_id: string | null; payment_accepted_at: Date | null; queue_order: bigint;
+  checkout_url: string | null; checkout_attempted_at: Date | null;
 }
+export interface ChargeRow extends RegistrationRow { org_id: string; title: string }
+
+// Inscrição paga reservada que ainda não tem cobrança no Payment.
+const awaitingCheckout = Prisma.sql`r.status = 'pending_payment' AND r.price > 0 AND r.checkout_url IS NULL
+  AND r.payment_id IS NULL AND r.payment_accepted_at IS NULL AND r.expires_at > now()`;
 
 @Injectable()
 export class RegistrationRepository extends PrismaClient implements OnModuleDestroy {
@@ -89,9 +95,10 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
 
   async insert(db: Transaction, user: string, snapshot: Snapshot, status: string) {
     const rows = await db.$queryRaw<RegistrationRow[]>`
-      INSERT INTO registrations(user_id, target_id, event_id, kind, price, status, expires_at)
+      INSERT INTO registrations(user_id, target_id, event_id, kind, price, status, expires_at, checkout_attempted_at)
       VALUES (${user}::uuid, ${snapshot.id}::uuid, ${snapshot.event_id}::uuid, ${snapshot.kind},
-      ${snapshot.price}, ${status}, CASE WHEN ${status} IN ('pending_payment', 'pending_catalog') THEN now() + interval '15 minutes' END)
+      ${snapshot.price}, ${status}, CASE WHEN ${status} IN ('pending_payment', 'pending_catalog') THEN now() + interval '15 minutes' END,
+      CASE WHEN ${status} = 'pending_payment' THEN now() END)
       RETURNING *`;
     return rows[0];
   }
@@ -211,8 +218,8 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
       expires_at = now() + interval '15 minutes' WHERE id = ${id}::uuid`;
   }
   async promote(db: Transaction, id: string, status: string) {
-    await db.$executeRaw`UPDATE registrations SET status = ${status}, expires_at = now() + interval '15 minutes'
-      WHERE id = ${id}::uuid`;
+    await db.$executeRaw`UPDATE registrations SET status = ${status}, expires_at = now() + interval '15 minutes',
+      checkout_url = NULL, checkout_attempted_at = NULL WHERE id = ${id}::uuid`;
     return this.findRegistration(db, id);
   }
   async recoverExpired(db: Transaction, id: string, status: string, paymentId: string) {
@@ -269,5 +276,35 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
     const rows = await db.$queryRaw<{ present: boolean }[]>`SELECT EXISTS (
       SELECT 1 FROM registrations WHERE target_id = ${targetId}::uuid AND status = 'waitlisted') AS present`;
     return rows[0].present;
+  }
+  // A inscrição pedida e a do evento pai, quando ainda precisam de cobrança.
+  dueCharges(db: Transaction, registration: RegistrationRow) {
+    return db.$queryRaw<ChargeRow[]>`SELECT r.*, s.org_id, s.title FROM registrations r
+      JOIN snapshots s ON s.id = r.target_id
+      WHERE r.user_id = ${registration.user_id}::uuid AND r.event_id = ${registration.event_id}::uuid
+      AND (r.id = ${registration.id}::uuid OR r.kind = 'event') AND ${awaitingCheckout}
+      ORDER BY r.kind DESC, r.id`;
+  }
+  // Promovidas da fila ou cobranças que falharam fora de uma requisição. O prazo evita disputar
+  // com a requisição que acabou de reservar a vaga e ainda está chamando o Payment.
+  claimCheckouts(limit: number) {
+    return this.$queryRaw<ChargeRow[]>`WITH due AS (
+        SELECT r.id FROM registrations r WHERE ${awaitingCheckout}
+        AND (r.checkout_attempted_at IS NULL OR r.checkout_attempted_at < now() - interval '10 seconds')
+        ORDER BY r.expires_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+      UPDATE registrations r SET checkout_attempted_at = now() FROM due, snapshots s
+      WHERE r.id = due.id AND s.id = r.target_id RETURNING r.*, s.org_id, s.title`;
+  }
+  async attachCheckout(db: Transaction, id: string, url: string) {
+    const rows = await db.$queryRaw<RegistrationRow[]>`UPDATE registrations SET checkout_url = ${url}
+      WHERE id = ${id}::uuid AND status = 'pending_payment' AND checkout_url IS NULL RETURNING *`;
+    return rows[0];
+  }
+  lockRegistrations(db: Transaction, ids: string[]) {
+    return db.$queryRaw<RegistrationRow[]>`SELECT * FROM registrations
+      WHERE id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))}) ORDER BY kind, id FOR UPDATE`;
+  }
+  async forgetKey(db: Transaction, user: string, key: string) {
+    await db.$executeRaw`DELETE FROM idempotency_keys WHERE user_id = ${user}::uuid AND key = ${key}`;
   }
 }

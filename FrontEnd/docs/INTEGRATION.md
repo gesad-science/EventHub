@@ -19,8 +19,9 @@ outbox e deduplicação de eventos. O Catalog recebe `registration.seats.changed
 e aplica somente revisões mais novas. Inscrições nunca chamam rotas internas de
 vagas no Catalog; essas rotas foram removidas. Gratuitas publicam
 `registration.catalog.requested` e aguardam `catalog.registration.accepted`
-correlacionado para confirmar. Pagas publicam `registration.payment.requested`
-e somente após `payment.confirmed` iniciam esse protocolo com o Catalog.
+correlacionado para confirmar. Pagas chamam `POST /payments` (HTTP, timeout de
+2 s e circuit breaker), devolvem o `checkoutUrl` e somente após `payment.confirmed`
+iniciam esse protocolo com o Catalog. Payment indisponível responde 503 e libera a vaga.
 Negação, expiração e cancelamento liberam vagas. Aprovação após expiração tenta
 recuperar a vaga respeitando FIFO; sem vaga, ou após cancelamento, solicita
 reembolso. Lista de espera FIFO e promoções são persistidas no Registration.
@@ -31,8 +32,7 @@ modelos de comando. Reservas de pagamento não aparecem nas vagas públicas até
 aprovação, embora já bloqueiem capacidade no Registration.
 
 Os adapters HTTP propostos e os mocks antigos de inscrição/pagamento foram
-removidos. Payment ainda não está implementado: inscrições pagas ficam pendentes
-até expirar. Certificates é real: o participante lista e baixa a imagem PNG
+removidos. Inscrições pagas usam o checkout do Payment. Certificates é real: o participante lista e baixa a imagem PNG
 (`/api/v1/certificates/me` e `/{id}/image`) e o organizador lista os da organização
 (`/managed`). Na tela **Certificados** do organizador, **Emitir certificado**
 consulta `/targets` e `/targets/{targetId}/participants` e oferece seletores de evento,

@@ -20,8 +20,8 @@ reserva nem inicia pagamento. Liberar uma vaga promove automaticamente o primeir
 da fila; novos pedidos não ultrapassam quem espera no mesmo destino. Uma atividade
 aguarda também a vaga/inscrição no evento pai.
 
-Evento e atividade têm preços independentes. Até o Payment existir, pagamentos
-não são confirmados nem simulados. A atividade fica pendente se seu pagamento
+Evento e atividade têm preços independentes, cada um com sua cobrança e seu
+checkout no Payment. A atividade fica pendente se seu pagamento
 ou o pagamento do evento for necessário. A expiração da inscrição no evento
 expira também as atividades pendentes dependentes.
 

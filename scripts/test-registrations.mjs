@@ -42,14 +42,34 @@ function broker(action, payload) {
     input: code, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
   }));
 }
-function payment(row, accepted, paymentId = randomUUID()) {
-  const envelope = {
+const APPROVE = '4242 4242 4242 4242', DECLINE = '1111 1111 1111 1111';
+// Mesmo payload que o Payment publica (services/payment/app/repo.py:event_payload).
+function paymentEvent(row, accepted, paymentId = randomUUID(), late = true) {
+  return {
     eventId: randomUUID(), type: accepted ? 'payment.confirmed' : 'payment.declined', version: 1,
     occurredAt: new Date().toISOString(), traceparent: null,
-    payload: { registrationId: row.id, paymentId, amount: row.price, currency: 'BRL' },
+    payload: {
+      paymentId, registrationId: row.id, userId: row.participantId, activityId: row.activityId, eventId: row.eventId,
+      orgId: null, amountCents: Math.round(row.price * 100), currency: 'BRL', status: accepted ? 'CONFIRMED' : 'DECLINED',
+      ...(accepted ? { confirmedAt: new Date().toISOString(), late } : { reason: 'card_declined' }),
+    },
   };
-  broker('publish', envelope);
-  return envelope;
+}
+// Paga pelo checkout hospedado do Fake Provider, como o navegador do participante.
+async function pay(registration, cardNumber) {
+  const result = await http('POST', `${new URL(registration.checkoutUrl).pathname}/pay`, { cardNumber });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  return result.data.status;
+}
+async function charge(registration, token) {
+  const [found] = await ok(200, 'GET', `/payments?registrationId=${registration.id}`, undefined, token);
+  assert.ok(found, `Payment não tem cobrança para a inscrição ${registration.id}.`);
+  return found;
+}
+async function until(id, token, check, message) {
+  let latest;
+  await eventually(async () => check(latest = (await http('GET', `/api/v1/registrations/${id}`, undefined, token)).data), message);
+  return latest;
 }
 function expireRegistration(row) {
   const code = `
@@ -126,6 +146,18 @@ const starts = new Date(Date.now() + 86400000);
 const ends = new Date(starts.getTime() + 86400000);
 const createdEvents = [];
 let catalogPaused = false;
+let paymentPaused = false, paymentReplicas = '1';
+async function resumePayment() {
+  execFileSync('kubectl', ['-n', 'eventhub', 'scale', 'deployment/payment', `--replicas=${paymentReplicas}`], { stdio: 'inherit' });
+  execFileSync('kubectl', ['-n', 'eventhub', 'rollout', 'status', 'deployment/payment', '--timeout=180s'], { stdio: 'inherit' });
+  await eventually(async () => (await http('GET', '/health/payment')).status === 200,
+    'Gateway não voltou a encaminhar ao Payment.');
+  // O Traefik enxerga os endpoints novos antes do Service; espera o Registration alcançar o Payment.
+  await eventually(() => JSON.parse(execFileSync('kubectl', ['-n', 'eventhub', 'exec', '-i', 'deploy/registration', '--', 'node', '-'], {
+    input: "fetch('http://payment/health').then(r => console.log(r.ok), () => console.log(false))", encoding: 'utf8',
+  })), 'Registration não voltou a alcançar o Payment.');
+  paymentPaused = false;
+}
 async function resumeCatalog() {
   execFileSync('kubectl', ['-n', 'eventhub', 'scale', 'deployment/catalog-service', '--replicas=1'], { stdio: 'inherit' });
   execFileSync('kubectl', ['-n', 'eventhub', 'rollout', 'status', 'deployment/catalog-service', '--timeout=180s'], { stdio: 'inherit' });
@@ -270,49 +302,6 @@ try {
   }, 'Cancelamento alterou ocupação externa configurada pelo organizador.');
   console.log('ok   ocupação inicial é preservada no cancelamento de inscrições');
 
-  const paid = await event(10, 3);
-  const paidActivity = await ok(201, 'POST', `/api/v1/events/${paid.id}/activities`, {
-    title: 'Atividade paga', capacity: 2, price: 5,
-    starts_at: starts.toISOString(), ends_at: ends.toISOString(),
-  }, organizer);
-  await delay(3000);
-  const pending = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidActivity.id }, participants[199], randomUUID());
-  assert.equal(pending.status, 'pending_payment');
-  const paidMine = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[199]);
-  const paidEntries = paidMine.filter(item => item.eventId === paid.id);
-  assert.equal(paidEntries.length, 2);
-  assert.ok(paidEntries.every(item => item.status === 'pending_payment'));
-  assert.deepEqual(paidEntries.map(item => item.price).sort((a, b) => a - b), [5, 10]);
-  await eventually(async () => {
-    const event = await ok(200, 'GET', `/api/v1/public/events/${paid.id}`);
-    return event.seats_taken === 0 && event.seats_reserved === 0 && event.seats_available === 3;
-  }, 'Reserva paga alterou o catálogo antes do pagamento.');
-  console.log('ok   atividade implica inscrição no evento; pagamentos distintos ficam pendentes');
-  const dependentActivity = await ok(201, 'POST', `/api/v1/events/${paid.id}/activities`, {
-    title: 'Atividade gratuita de evento pago', capacity: 2, price: 0,
-    starts_at: starts.toISOString(), ends_at: ends.toISOString(),
-  }, organizer);
-  await eventually(async () => (await http('PATCH', `/api/v1/registrations/activities/${dependentActivity.id}/capacity`, {
-    capacity: 2,
-  }, organizer)).status === 200, 'Atividade gratuita não sincronizada.');
-  const dependent = await ok(201, 'POST', '/api/v1/registrations', { targetId: dependentActivity.id }, participants[199], randomUUID());
-  assert.equal(dependent.status, 'pending_payment');
-  assert.equal(dependent.price, 0);
-  const parent = paidEntries.find(item => item.kind === 'event');
-  expireRegistration(parent);
-  await eventually(async () => {
-    const entries = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[199]);
-    const expired = entries.filter(item => item.eventId === paid.id);
-    return expired.length === 3 && expired.every(item => item.status === 'expired');
-  }, 'Expiração do evento não expirou atividades pendentes.');
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paid.id}`)).seats_available === 3, 'Expiração não liberou vagas.');
-  await eventually(async () => {
-    const activity = await ok(200, 'GET', `/api/v1/public/activities/${paidActivity.id}`);
-    const dependent = await ok(200, 'GET', `/api/v1/public/activities/${dependentActivity.id}`);
-    return activity.seats_available === 2 && dependent.seats_available === 2;
-  }, 'Expiração não liberou vagas das atividades.');
-  console.log('ok   job de expiração libera vagas e expira atividades dependentes');
-
   const fifo = await event(0, 1, 0, true);
   const seated = await ok(201, 'POST', '/api/v1/registrations', { targetId: fifo.id }, participants[0], randomUUID());
   const first = await ok(201, 'POST', '/api/v1/registrations', { targetId: fifo.id }, participants[1], randomUUID());
@@ -328,97 +317,182 @@ try {
     'Segundo da lista não foi promovido.');
   console.log('ok   FIFO persistente promove automaticamente somente após liberação da vaga');
 
-  const paidFifo = await event(7, 1, 0, true);
-  const charged = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidFifo.id }, participants[3], randomUUID());
-  const queued = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidFifo.id }, participants[4], randomUUID());
-  assert.equal(queued.status, 'waitlisted');
-  await delay(1500);
-  const beforePayment = await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.payment.requested' && message.payload.registrationId === charged.id));
-  assert.ok(beforePayment.some(message => message.type === 'registration.payment.requested' && message.payload.registrationId === charged.id));
-  assert.ok(!beforePayment.some(message => message.payload.registrationId === queued.id));
-  assert.ok(!beforePayment.some(message => message.type === 'registration.catalog.requested' && message.payload.registrationId === charged.id));
-  const decline = payment(charged, false);
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/registrations/${charged.id}`, undefined, participants[3])).status === 'declined',
-    'Pagamento negado não encerrou a inscrição.');
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/registrations/${queued.id}`, undefined, participants[4])).status === 'pending_payment',
-    'Promoção paga não iniciou pagamento.');
-  broker('publish', decline);
-  await delay(1500);
-  const afterPromotion = await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.payment.requested' && message.payload.registrationId === queued.id));
-  assert.equal(afterPromotion.filter(message => message.type === 'registration.payment.requested' && message.payload.registrationId === queued.id).length, 1);
-  assert.ok(!afterPromotion.some(message => message.type === 'registration.catalog.requested' && message.payload.registrationId === charged.id));
-  const approved = payment(queued, true);
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/registrations/${queued.id}`, undefined, participants[4])).status === 'confirmed',
-    'Pagamento aprovado não concluiu confirmação pelo Catalog.');
-  broker('publish', approved);
-  broker('publish', { ...approved, eventId: randomUUID() });
-  await delay(1500);
-  const afterApproval = await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.catalog.requested' && message.payload.registrationId === queued.id));
-  assert.equal(afterApproval.filter(message => message.type === 'registration.catalog.requested' && message.payload.registrationId === queued.id).length, 1);
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paidFifo.id}`)).seats_taken === 1,
-    'Pagamento aprovado não atualizou a projeção.');
-  await ok(200, 'POST', `/api/v1/registrations/${queued.id}/cancel`, undefined, participants[4]);
-  await delay(1500);
-  const refund = await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.refund_requested' && message.payload.registrationId === queued.id));
-  assert.ok(refund.some(message => message.type === 'registration.refund_requested' && message.payload.registrationId === queued.id));
-  console.log('ok   ordens pagas só notificam Catalog após aprovação; negação, deduplicação e reembolso funcionam');
+  if ((await http('GET', '/health/payment')).status !== 200) {
+    console.log('skip cenários pagos: Payment e Fake Provider não respondem no gateway (/health/payment).');
+  } else {
+    const paid = await event(10, 3);
+    const paidActivity = await ok(201, 'POST', `/api/v1/events/${paid.id}/activities`, {
+      title: 'Atividade paga', capacity: 2, price: 5,
+      starts_at: starts.toISOString(), ends_at: ends.toISOString(),
+    }, organizer);
+    await delay(3000);
+    const pending = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidActivity.id }, participants[199], randomUUID());
+    assert.equal(pending.status, 'pending_payment');
+    assert.match(pending.checkoutUrl, /\/provider\/checkout\//);
+    const paidMine = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[199]);
+    const paidEntries = paidMine.filter(item => item.eventId === paid.id);
+    assert.equal(paidEntries.length, 2);
+    assert.ok(paidEntries.every(item => item.status === 'pending_payment' && item.checkoutUrl));
+    assert.notEqual(paidEntries[0].checkoutUrl, paidEntries[1].checkoutUrl);
+    assert.deepEqual(paidEntries.map(item => item.price).sort((a, b) => a - b), [5, 10]);
+    for (const entry of paidEntries) {
+      const found = await charge(entry, participants[199]);
+      assert.equal(found.status, 'PENDING');
+      assert.equal(found.amountCents, Math.round(entry.price * 100));
+    }
+    // Fato consumido por Notification (e-mail com o link) e Reports (pagamento pendente).
+    const facts = await messagesUntil(messages => paidEntries.every(entry => messages.some(message =>
+      message.type === 'registration.payment.requested' && message.payload.registrationId === entry.id)));
+    for (const entry of paidEntries) {
+      const fact = facts.find(message => message.type === 'registration.payment.requested' && message.payload.registrationId === entry.id);
+      assert.equal(fact.payload.checkoutUrl, entry.checkoutUrl);
+      assert.equal(fact.payload.amountCents, Math.round(entry.price * 100));
+      assert.equal(fact.payload.participantId, entry.participantId);
+      assert.equal(fact.payload.targetId, entry.activityId ?? entry.eventId);
+    }
+    await eventually(async () => {
+      const event = await ok(200, 'GET', `/api/v1/public/events/${paid.id}`);
+      return event.seats_taken === 0 && event.seats_reserved === 0 && event.seats_available === 3;
+    }, 'Reserva paga alterou o catálogo antes do pagamento.');
+    console.log('ok   atividade implica inscrição no evento; Payment cria uma cobrança com checkout para cada uma');
+    const dependentActivity = await ok(201, 'POST', `/api/v1/events/${paid.id}/activities`, {
+      title: 'Atividade gratuita de evento pago', capacity: 2, price: 0,
+      starts_at: starts.toISOString(), ends_at: ends.toISOString(),
+    }, organizer);
+    await eventually(async () => (await http('PATCH', `/api/v1/registrations/activities/${dependentActivity.id}/capacity`, {
+      capacity: 2,
+    }, organizer)).status === 200, 'Atividade gratuita não sincronizada.');
+    const dependent = await ok(201, 'POST', '/api/v1/registrations', { targetId: dependentActivity.id }, participants[199], randomUUID());
+    assert.equal(dependent.status, 'pending_payment');
+    assert.equal(dependent.price, 0);
+    assert.equal(dependent.checkoutUrl, null);
+    const parent = paidEntries.find(item => item.kind === 'event');
+    expireRegistration(parent);
+    await eventually(async () => {
+      const entries = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[199]);
+      const expired = entries.filter(item => item.eventId === paid.id);
+      return expired.length === 3 && expired.every(item => item.status === 'expired');
+    }, 'Expiração do evento não expirou atividades pendentes.');
+    await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paid.id}`)).seats_available === 3, 'Expiração não liberou vagas.');
+    await eventually(async () => {
+      const activity = await ok(200, 'GET', `/api/v1/public/activities/${paidActivity.id}`);
+      const dependent = await ok(200, 'GET', `/api/v1/public/activities/${dependentActivity.id}`);
+      return activity.seats_available === 2 && dependent.seats_available === 2;
+    }, 'Expiração não liberou vagas das atividades.');
+    await eventually(async () => (await charge(parent, participants[199])).status === 'EXPIRED',
+      'Payment não expirou a cobrança da reserva vencida.');
+    console.log('ok   job de expiração libera vagas, expira dependentes e o Payment expira a cobrança');
 
-  const paymentParent = await event(10, 3);
-  const paymentChild = await ok(201, 'POST', `/api/v1/events/${paymentParent.id}/activities`, {
-    title: 'Atividade paga dependente', capacity: 3, price: 5,
-    starts_at: starts.toISOString(), ends_at: ends.toISOString(),
-  }, organizer);
-  await eventually(async () => (await http('PATCH', `/api/v1/registrations/activities/${paymentChild.id}/capacity`, { capacity: 3 }, organizer)).status === 200,
-    'Snapshot da atividade paga ausente.');
-  const child = await ok(201, 'POST', '/api/v1/registrations', { targetId: paymentChild.id }, participants[5], randomUUID());
-  const approvedParent = (await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[5]))
-    .find(row => row.eventId === paymentParent.id && row.kind === 'event');
-  payment(child, true);
-  await delay(1000);
-  assert.equal((await ok(200, 'GET', `/api/v1/registrations/${child.id}`, undefined, participants[5])).status, 'pending_payment');
-  payment(approvedParent, true);
-  await eventually(async () => {
-    const rows = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[5]);
-    return rows.filter(row => row.eventId === paymentParent.id).every(row => row.status === 'confirmed');
-  }, 'Pagamento da atividade antes do evento não convergiu.');
-  console.log('ok   pagamento separado da atividade aguarda confirmação do evento pai');
+    const paidFifo = await event(7, 1, 0, true);
+    const charged = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidFifo.id }, participants[3], randomUUID());
+    const queued = await ok(201, 'POST', '/api/v1/registrations', { targetId: paidFifo.id }, participants[4], randomUUID());
+    assert.equal(queued.status, 'waitlisted');
+    assert.equal(queued.checkoutUrl, null);
+    assert.equal(await pay(charged, DECLINE), 'declined');
+    await until(charged.id, participants[3], row => row.status === 'declined', 'Pagamento recusado não encerrou a inscrição.');
+    const promoted = await until(queued.id, participants[4], row => row.status === 'pending_payment' && row.checkoutUrl,
+      'Promoção paga não criou a cobrança no Payment.');
+    await messagesUntil(messages => messages.some(message => message.type === 'registration.payment.requested'
+      && message.payload.registrationId === queued.id && message.payload.checkoutUrl === promoted.checkoutUrl));
+    assert.equal(await pay(promoted, APPROVE), 'approved');
+    await until(queued.id, participants[4], row => row.status === 'confirmed', 'Pagamento aprovado não confirmou a inscrição promovida.');
+    const paidCharge = await charge(queued, participants[4]);
+    assert.equal(paidCharge.status, 'CONFIRMED');
+    // Reentrega do mesmo pagamento com outro eventId: deduplicada pelo paymentId.
+    broker('publish', paymentEvent(promoted, true, paidCharge.id, false));
+    await delay(1500);
+    const afterApproval = await messagesUntil(messages => messages.some(message =>
+      message.type === 'registration.catalog.requested' && message.payload.registrationId === queued.id));
+    assert.equal(afterApproval.filter(message => message.type === 'registration.catalog.requested' && message.payload.registrationId === queued.id).length, 1);
+    assert.ok(!afterApproval.some(message => message.type === 'registration.catalog.requested' && message.payload.registrationId === charged.id));
+    await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paidFifo.id}`)).seats_taken === 1,
+      'Pagamento aprovado não atualizou a projeção.');
+    await ok(200, 'POST', `/api/v1/registrations/${queued.id}/cancel`, undefined, participants[4]);
+    await eventually(async () => (await charge(queued, participants[4])).status === 'REFUNDED',
+      'Payment não estornou a inscrição paga cancelada.');
+    console.log('ok   recusa no provedor libera a vaga; promovido recebe checkout, paga e confirma; cancelamento estorna');
 
-  const lateEvent = await event(9, 1);
-  const late = await ok(201, 'POST', '/api/v1/registrations', { targetId: lateEvent.id }, participants[6], randomUUID());
-  await ok(200, 'POST', `/api/v1/registrations/${late.id}/cancel`, undefined, participants[6]);
-  const latePayment = payment(late, true);
-  await delay(1500);
-  const lateMessages = await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.refund_requested' && message.payload.paymentId === latePayment.payload.paymentId));
-  assert.ok(lateMessages.some(message => message.type === 'registration.refund_requested' && message.payload.paymentId === latePayment.payload.paymentId));
-  assert.equal((await ok(200, 'GET', `/api/v1/registrations/${late.id}`, undefined, participants[6])).status, 'cancelled');
-  console.log('ok   pagamento tardio não reativa inscrição cancelada e solicita reembolso');
-  const expiredPayment = payment(parent, true);
-  await eventually(async () => (await http('GET', `/api/v1/registrations/${parent.id}`, undefined, participants[199])).data.status === 'confirmed',
-    'Pagamento tardio com vaga não recuperou inscrição expirada.');
-  broker('publish', { ...expiredPayment, eventId: randomUUID() });
-  await delay(1500);
-  observed.push(...broker('drain'));
-  assert.ok(!observed.some(message => message.type === 'registration.refund_requested' && message.payload.paymentId === expiredPayment.payload.paymentId));
-  await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paid.id}`)).seats_taken === 1,
-    'Recuperação tardia não atualizou Catalog.');
+    const paymentParent = await event(10, 3);
+    const paymentChild = await ok(201, 'POST', `/api/v1/events/${paymentParent.id}/activities`, {
+      title: 'Atividade paga dependente', capacity: 3, price: 5,
+      starts_at: starts.toISOString(), ends_at: ends.toISOString(),
+    }, organizer);
+    await eventually(async () => (await http('PATCH', `/api/v1/registrations/activities/${paymentChild.id}/capacity`, { capacity: 3 }, organizer)).status === 200,
+      'Snapshot da atividade paga ausente.');
+    const child = await ok(201, 'POST', '/api/v1/registrations', { targetId: paymentChild.id }, participants[5], randomUUID());
+    const approvedParent = (await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[5]))
+      .find(row => row.eventId === paymentParent.id && row.kind === 'event');
+    assert.equal(await pay(child, APPROVE), 'approved');
+    await eventually(async () => (await charge(child, participants[5])).status === 'CONFIRMED', 'Webhook da atividade não chegou.');
+    await delay(1500);
+    assert.equal((await ok(200, 'GET', `/api/v1/registrations/${child.id}`, undefined, participants[5])).status, 'pending_payment');
+    assert.equal(await pay(approvedParent, APPROVE), 'approved');
+    await eventually(async () => {
+      const rows = await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[5]);
+      return rows.filter(row => row.eventId === paymentParent.id).every(row => row.status === 'confirmed');
+    }, 'Pagamento da atividade antes do evento não convergiu.');
+    console.log('ok   pagamento separado da atividade aguarda confirmação do evento pai');
 
-  const fullAfterExpiry = await event(8, 1, 0, true);
-  const expiredSeat = await ok(201, 'POST', '/api/v1/registrations', { targetId: fullAfterExpiry.id }, participants[8], randomUUID());
-  const prioritySeat = await ok(201, 'POST', '/api/v1/registrations', { targetId: fullAfterExpiry.id }, participants[9], randomUUID());
-  assert.equal(prioritySeat.status, 'waitlisted');
-  expireRegistration(expiredSeat);
-  await eventually(async () => (await http('GET', `/api/v1/registrations/${prioritySeat.id}`, undefined, participants[9])).data.status === 'pending_payment',
-    'Expiração não promoveu quem tinha prioridade na fila.');
-  const noSeatPayment = payment(expiredSeat, true);
-  await messagesUntil(messages => messages.some(message =>
-    message.type === 'registration.refund_requested' && message.payload.paymentId === noSeatPayment.payload.paymentId));
-  assert.equal((await ok(200, 'GET', `/api/v1/registrations/${expiredSeat.id}`, undefined, participants[8])).status, 'expired');
-  console.log('ok   pagamento após expiração recupera vaga disponível, mas respeita prioridade FIFO e reembolsa sem vaga');
+    // Corridas entre pagamento e cancelamento/expiração não são reproduzíveis pelo provedor de forma
+    // determinística: o script publica o payment.confirmed com late=true no formato do Payment.
+    const lateEvent = await event(9, 1);
+    const late = await ok(201, 'POST', '/api/v1/registrations', { targetId: lateEvent.id }, participants[6], randomUUID());
+    await ok(200, 'POST', `/api/v1/registrations/${late.id}/cancel`, undefined, participants[6]);
+    await eventually(async () => (await charge(late, participants[6])).status === 'CANCELLED',
+      'Payment não cancelou a cobrança da inscrição cancelada.');
+    const latePayment = paymentEvent(late, true);
+    broker('publish', latePayment);
+    await delay(1500);
+    const lateMessages = await messagesUntil(messages => messages.some(message =>
+      message.type === 'registration.refund_requested' && message.payload.paymentId === latePayment.payload.paymentId));
+    assert.ok(lateMessages.some(message => message.type === 'registration.refund_requested' && message.payload.paymentId === latePayment.payload.paymentId));
+    assert.equal((await ok(200, 'GET', `/api/v1/registrations/${late.id}`, undefined, participants[6])).status, 'cancelled');
+    console.log('ok   cancelamento cancela a cobrança; pagamento tardio não reativa inscrição e solicita reembolso');
+    const expiredPayment = paymentEvent(parent, true);
+    broker('publish', expiredPayment);
+    await eventually(async () => (await http('GET', `/api/v1/registrations/${parent.id}`, undefined, participants[199])).data.status === 'confirmed',
+      'Pagamento tardio com vaga não recuperou inscrição expirada.');
+    broker('publish', { ...expiredPayment, eventId: randomUUID() });
+    await delay(1500);
+    observed.push(...broker('drain'));
+    assert.ok(!observed.some(message => message.type === 'registration.refund_requested' && message.payload.paymentId === expiredPayment.payload.paymentId));
+    await eventually(async () => (await ok(200, 'GET', `/api/v1/public/events/${paid.id}`)).seats_taken === 1,
+      'Recuperação tardia não atualizou Catalog.');
+
+    const fullAfterExpiry = await event(8, 1, 0, true);
+    const expiredSeat = await ok(201, 'POST', '/api/v1/registrations', { targetId: fullAfterExpiry.id }, participants[8], randomUUID());
+    const prioritySeat = await ok(201, 'POST', '/api/v1/registrations', { targetId: fullAfterExpiry.id }, participants[9], randomUUID());
+    assert.equal(prioritySeat.status, 'waitlisted');
+    expireRegistration(expiredSeat);
+    await until(prioritySeat.id, participants[9], row => row.status === 'pending_payment' && row.checkoutUrl,
+      'Expiração não promoveu quem tinha prioridade na fila.');
+    const noSeatPayment = paymentEvent(expiredSeat, true);
+    broker('publish', noSeatPayment);
+    await messagesUntil(messages => messages.some(message =>
+      message.type === 'registration.refund_requested' && message.payload.paymentId === noSeatPayment.payload.paymentId));
+    assert.equal((await ok(200, 'GET', `/api/v1/registrations/${expiredSeat.id}`, undefined, participants[8])).status, 'expired');
+    console.log('ok   pagamento após expiração recupera vaga disponível, mas respeita prioridade FIFO e reembolsa sem vaga');
+
+    const outage = await event(6, 1);
+    paymentReplicas = execFileSync('kubectl', ['-n', 'eventhub', 'get', 'deployment/payment', '-o', 'jsonpath={.spec.replicas}'],
+      { encoding: 'utf8' }).trim() || '1';
+    const paymentPods = execFileSync('kubectl', ['-n', 'eventhub', 'get', 'pods', '-l', 'app=payment', '-o', 'name'], { encoding: 'utf8' }).trim().split(/\s+/);
+    paymentPaused = true;
+    execFileSync('kubectl', ['-n', 'eventhub', 'scale', 'deployment/payment', '--replicas=0'], { stdio: 'inherit' });
+    execFileSync('kubectl', ['-n', 'eventhub', 'wait', '--for=delete', ...paymentPods, '--timeout=120s'], { stdio: 'inherit' });
+    const outageKey = randomUUID();
+    const refused = await http('POST', '/api/v1/registrations', { targetId: outage.id }, participants[10], outageKey);
+    assert.equal(refused.status, 503, JSON.stringify(refused.data));
+    const released = (await ok(200, 'GET', '/api/v1/registrations/me', undefined, participants[10])).find(item => item.eventId === outage.id);
+    assert.equal(released.status, 'declined');
+    await resumePayment();
+    // Capacidade 1: só funciona se a compensação liberou a vaga e a Idempotency-Key.
+    const retried = await ok(201, 'POST', '/api/v1/registrations', { targetId: outage.id }, participants[10], outageKey);
+    assert.equal(retried.status, 'pending_payment');
+    assert.ok(retried.checkoutUrl);
+    assert.notEqual(retried.id, released.id);
+    console.log('ok   Payment fora do ar: 503 e vaga liberada; repetir a mesma Idempotency-Key depois cria a cobrança');
+  }
 
   const unavailableCatalog = await event(0, 2);
   const pods = execFileSync('kubectl', ['-n', 'eventhub', 'get', 'pods', '-l', 'app=catalog-service', '-o', 'name'], { encoding: 'utf8' }).trim().split(/\s+/);
@@ -437,6 +511,7 @@ try {
 } finally {
   try {
     if (catalogPaused) await resumeCatalog();
+    if (paymentPaused) await resumePayment();
     for (const id of createdEvents)
       await ok(200, 'POST', `/api/v1/events/${id}/cancel`, { reason: 'Fim do teste de integração' }, organizer);
   } finally {
