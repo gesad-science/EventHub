@@ -2,7 +2,7 @@ import type {
   Activity,
   Certificate,
   CheckinRecord,
-  DashboardMetrics,
+  ReportDashboard,
   DemoScenario,
   Event,
   Notification,
@@ -90,12 +90,7 @@ export interface CertificateService {
 }
 
 export interface ReportService {
-  overview(): Promise<DashboardMetrics>
-  trend(): Promise<Array<{
-    label: string
-    registrations: number
-    checkins: number
-  }>>
+  dashboard(): Promise<ReportDashboard>
 }
 
 export interface DemoService {

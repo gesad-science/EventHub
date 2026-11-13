@@ -52,6 +52,15 @@ Recusas aparecem na linha; inscrições não confirmadas não permitem check-in.
 Perfis, inscrições e destinos são projeções locais; não há banco compartilhado
 nem chamada HTTP entre esses serviços. Presenças de evento e atividade são
 independentes, sem confirmação fictícia. O mock antigo de check-in foi removido.
+
+Reports é real: Dashboard e Relatórios compartilham a consulta
+`GET /api/v1/reports/dashboard` e a atualizam a cada 5 segundos. O backend usa
+projeções locais alimentadas pelo RabbitMQ de Catalog, Registration, Checkin e
+contratos Payment, sem acesso cruzado a bancos. O frontend não calcula indicadores
+consultando outros serviços nem usa percentuais fictícios.
+A tela mostra indisponibilidade da API e avisa quando o consumidor perde conexão.
+Inscrições e presenças principais são de eventos; atividades aparecem por destino.
+Receita é líquida de reembolsos confirmados e a série tem 30 dias em UTC.
 Outros serviços ausentes exibem placeholders explícitos ou estados
 vazios. Indicadores de inscrições e ocupação usam dados reais; séries temporais
 ainda não possuem backend e começam vazias.

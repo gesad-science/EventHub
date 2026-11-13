@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reports
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: reports }
+  template:
+    metadata:
+      labels: { app: reports }
+    spec:
+      containers:
+        - name: reports
+          image: eventhub/reports:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: REPORTS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: REPORTS_DB_PASSWORD }
+            - name: DATABASE_URL
+              value: postgresql+psycopg://reports:$(REPORTS_DB_PASSWORD)@postgres:5432/reports
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_USER }
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_PASSWORD }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reports
+spec:
+  selector: { app: reports }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

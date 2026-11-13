@@ -30,7 +30,7 @@ import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { services } from "@/app/config/services"
 import { CertificateButton } from "@/components/certificate-button"
-import type { Event } from "@/types/domain"
+import type { Event, ReportDashboard } from "@/types/domain"
 import {
   Badge,
   Button,
@@ -69,59 +69,65 @@ const chartTooltip = {
   },
 }
 
+function ReportSyncNotice({ data }: { data: ReportDashboard }) {
+  return (
+    <div className="mb-5 text-xs text-[#748096]">
+      <p>Dados agregados em {new Date(data.generatedAt).toLocaleTimeString("pt-BR")}. Consistência eventual.</p>
+      {!data.streamConnected && <p role="alert" className="mt-1 text-amber-700">
+        Atualização pelo broker indisponível. Exibindo a última projeção persistida.
+      </p>}
+      {data.registrationsWithoutDate > 0 && <p role="alert" className="mt-1 text-amber-700">
+        {data.registrationsWithoutDate} inscrições sem data de origem não aparecem na série diária.
+      </p>}
+    </div>
+  )
+}
+
 export function OrganizerDashboard() {
-  const metrics = useQuery({
-    queryKey: ["reports", "overview"],
-    queryFn: services.report.overview,
+  const report = useQuery({
+    queryKey: ["reports", "dashboard"], queryFn: services.report.dashboard, refetchInterval: 5000,
   })
-  const trend = useQuery({
-    queryKey: ["reports", "trend"],
-    queryFn: services.report.trend,
-  })
-  const events = useQuery({
-    queryKey: ["managed-events"],
-    queryFn: () => services.catalog.listManagedEvents(),
-  })
-  const cards = metrics.data
+  const metrics = report.data?.overview
+  const cards = metrics
     ? [
         [
           CalendarDays,
-          metrics.data.totalEvents,
+          metrics.totalEvents,
           "Total de eventos",
           "Catálogo real",
           "bg-blue-50 text-blue-600",
         ],
         [
           TicketCheck,
-          metrics.data.registrations,
+          metrics.registrations,
           "Inscrições",
-          "Registration real",
+          `${metrics.confirmedRegistrations} confirmadas`,
           "bg-violet-50 text-violet-600",
         ],
         [
           TrendingUp,
-          `${metrics.data.occupancyRate}%`,
+          `${metrics.occupancyRate}%`,
           "Taxa de ocupação",
-          "Projeção do catálogo",
+          `${metrics.availableSeats} vagas disponíveis`,
           "bg-emerald-50 text-emerald-600",
         ],
         [
           CircleDollarSign,
-          money(metrics.data.revenue),
-          "Receita simulada",
-          `${metrics.data.approvedPayments} pagamentos`,
+          money(metrics.revenue),
+          "Receita líquida",
+          `${metrics.approvedPayments} pagamentos confirmados`,
           "bg-amber-50 text-amber-600",
         ],
       ] as const
     : []
-  if (metrics.isLoading) return <LoadingState />
-  if (metrics.error) return <ErrorState error={metrics.error} />
+  if (report.isLoading) return <LoadingState />
+  if (report.error) return <ErrorState error={report.error} />
   return (
     <>
       <PageHeader
         eyebrow="Visão operacional"
         title="Dashboard"
-        description="Eventos, inscrições e ocupação reais. Payment e demais serviços ainda não implementados."
+        description="Indicadores reais por organização. Atualização a cada 5 segundos; últimos 30 dias em UTC."
         action={
           <div className="flex gap-2">
             <Link to="/organizador/eventos/novo">
@@ -132,6 +138,7 @@ export function OrganizerDashboard() {
           </div>
         }
       />
+      {report.data && <ReportSyncNotice data={report.data} />}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(([Icon, value, label, helper, color]) => (
           <Card key={label} className="p-5">
@@ -159,12 +166,12 @@ export function OrganizerDashboard() {
               Inscrições e comparecimento
             </h2>
             <p className="text-xs text-[#8190a4]">
-              Série de demonstração, não representa dados reais
+              Inscrições em eventos e presenças confirmadas nos últimos 30 dias (UTC)
             </p>
           </div>
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trend.data}>
+              <AreaChart data={report.data?.trend}>
                 <defs>
                   <linearGradient id="blue" x1="0" x2="0" y1="0" y2="1">
                     <stop offset="0%" stopColor="#276EF1" stopOpacity=".3" />
@@ -204,15 +211,17 @@ export function OrganizerDashboard() {
             {[
               [
                 "Eventos publicados",
-                metrics.data?.publishedEvents,
-                metrics.data?.totalEvents,
+                metrics?.publishedEvents,
+                metrics?.totalEvents,
               ],
               [
                 "Presença confirmada",
-                metrics.data?.checkins,
-                metrics.data?.registrations,
+                metrics?.checkins,
+                metrics?.confirmedRegistrations,
               ],
-              ["Comparecimento", metrics.data?.attendanceRate, 100],
+              ["Comparecimento", metrics?.attendanceRate, 100],
+              ["Vagas ocupadas", metrics?.occupiedSeats, metrics?.capacity],
+              ["Vagas reservadas", metrics?.reservedSeats, metrics?.capacity],
             ].map(([label, value, total]) => (
               <div key={String(label)}>
                 <div className="mb-2 flex justify-between text-xs">
@@ -226,7 +235,7 @@ export function OrganizerDashboard() {
                   <div
                     className="h-2 rounded-full bg-[#276EF1]"
                     style={{
-                      width: `${Math.min(100, (Number(value) / Number(total)) * 100)}%`,
+                      width: `${Number(total) ? Math.min(100, (Number(value) / Number(total)) * 100) : 0}%`,
                     }}
                   />
                 </div>
@@ -252,18 +261,18 @@ export function OrganizerDashboard() {
                 <th className="px-6 py-3">Evento</th>
                 <th>Período</th>
                 <th>Status</th>
-                <th>Modalidade</th>
+                <th>Inscrições confirmadas</th>
               </tr>
             </thead>
             <tbody>
-              {events.data?.slice(0, 4).map((event) => (
+              {report.data?.targets.filter(item => item.kind === "event").slice(0, 4).map((event) => (
                 <tr className="border-t border-[#edf0f4]" key={event.id}>
-                  <td className="px-6 py-4 font-semibold">{event.name}</td>
-                  <td>{date(event.startDate)}</td>
+                  <td className="px-6 py-4 font-semibold">{event.title}</td>
+                  <td>{date(event.startsAt)}</td>
                   <td>
-                    <Badge status={event.status} />
+                    <Badge status={event.status.toLowerCase()} />
                   </td>
-                  <td>{event.modality}</td>
+                  <td>{event.confirmedRegistrations}</td>
                 </tr>
               ))}
             </tbody>
@@ -1063,30 +1072,44 @@ export function OrganizerCertificatesPage() {
 }
 
 export function ReportsPage() {
-  const trend = useQuery({
-    queryKey: ["reports", "trend"],
-    queryFn: services.report.trend,
+  const report = useQuery({
+    queryKey: ["reports", "dashboard"], queryFn: services.report.dashboard, refetchInterval: 5000,
   })
+  if (report.isLoading) return <LoadingState />
+  if (report.error) return <ErrorState error={report.error} />
+  if (!report.data) return null
+  const data = report.data
   const pie = [
-    { name: "Aprovados", value: 62, color: "#276EF1" },
-    { name: "Pendentes", value: 24, color: "#f5a524" },
-    { name: "Recusados", value: 14, color: "#e85265" },
+    { name: "Confirmados", value: data.payments.confirmed, color: "#276EF1" },
+    { name: "Pendentes", value: data.payments.pending, color: "#f5a524" },
+    { name: "Recusados", value: data.payments.declined, color: "#e85265" },
+    { name: "Reembolsados", value: data.payments.refunded, color: "#748096" },
   ]
   return (
     <>
       <PageHeader
         eyebrow="Análises"
         title="Relatórios"
-        description="Indicadores operacionais simulados para apoiar decisões da organização."
+        description="Inscrições, pagamentos, vagas e comparecimento reais. Atualização a cada 5 segundos."
       />
+      <ReportSyncNotice data={data} />
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        {[
+          ["Receita líquida", money(data.overview.revenue)],
+          ["Reembolsos confirmados", money(data.overview.refunds)],
+          ["Comparecimento em eventos", `${data.overview.checkins} / ${data.overview.confirmedRegistrations} (${data.overview.attendanceRate}%)`],
+        ].map(([label, value]) => <Card key={label} className="p-5">
+          <p className="text-xs text-[#748096]">{label}</p><strong className="mt-2 block text-xl">{value}</strong>
+        </Card>)}
+      </div>
       <div className="grid gap-6 xl:grid-cols-2">
         <Card className="p-6">
           <h2 className="font-display text-lg font-bold">
-            Inscrições por período
+            Inscrições em eventos — últimos 30 dias (UTC)
           </h2>
           <div className="mt-5 h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={trend.data}>
+              <BarChart data={data.trend}>
                 <CartesianGrid stroke="#edf0f5" vertical={false} />
                 <XAxis dataKey="label" axisLine={false} tickLine={false} />
                 <YAxis axisLine={false} tickLine={false} />
@@ -1104,7 +1127,9 @@ export function ReportsPage() {
           <h2 className="font-display text-lg font-bold">
             Pagamentos por status
           </h2>
-          <div className="mt-5 flex h-72 items-center">
+          {!pie.some(item => item.value > 0) ? (
+            <p className="mt-5 text-sm text-[#748096]">Nenhum evento de pagamento recebido para esta organização.</p>
+          ) : <div className="mt-5 flex h-72 items-center">
             <ResponsiveContainer width="60%" height="100%">
               <PieChart>
                 <Pie
@@ -1132,33 +1157,41 @@ export function ReportsPage() {
                     style={{ background: item.color }}
                   />
                   <span className="text-[#6f7b8f]">{item.name}</span>
-                  <strong>{item.value}%</strong>
+                  <strong>{item.value}</strong>
                 </div>
               ))}
             </div>
-          </div>
+          </div>}
         </Card>
         <Card className="p-6 xl:col-span-2">
           <h2 className="font-display text-lg font-bold">
-            Ocupação por atividade
+            Vagas e comparecimento por evento e atividade
           </h2>
+          <p className="mt-2 text-xs text-[#748096]">
+            Ocupação = vagas ocupadas / capacidade. Reservas também reduzem a disponibilidade.
+            Eventos sem limite não entram na taxa geral de ocupação.
+          </p>
           <div className="mt-6 grid gap-5 md:grid-cols-3">
-            {[
-              ["Arquiteturas distribuídas", 86],
-              ["Minicurso de Tecnologia", 74],
-              ["Palestra de abertura", 93],
-            ].map(([name, value]) => (
-              <div key={String(name)}>
+            {!data.targets.length && <p className="text-sm text-[#748096]">Nenhum destino sincronizado.</p>}
+            {data.targets.map(target => (
+              <div key={target.id}>
                 <div className="mb-2 flex justify-between text-xs">
-                  <span>{name}</span>
-                  <strong>{value}%</strong>
+                  <span>{target.title} ({target.kind === "event" ? "Evento" : "Atividade"})</span>
+                  <strong>{target.capacity === null ? "Sem limite" : `${target.occupancyRate}%`}</strong>
                 </div>
                 <div className="h-2 rounded-full bg-[#edf0f5]">
                   <div
                     className="h-full rounded-full bg-[#276EF1]"
-                    style={{ width: `${value}%` }}
+                    style={{ width: `${Math.min(100, target.occupancyRate)}%` }}
                   />
                 </div>
+                <p className="mt-2 text-xs text-[#748096]">
+                  {target.occupied} ocupadas · {target.reserved} reservadas · {target.available ?? "Ilimitadas"} disponíveis
+                </p>
+                <p className="mt-1 text-xs text-[#748096]">
+                  {target.checkins} presenças / {target.confirmedRegistrations} inscrições confirmadas · {target.waitlisted} na espera
+                  {!target.active && " · Inativo"}
+                </p>
               </div>
             ))}
           </div>

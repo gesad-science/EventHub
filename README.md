@@ -40,6 +40,8 @@ Outros comandos:
 | `make test-checkin` | testes Go com race detector e vet em container, sem Go no host |
 | `make smoke-certificates` | emite, baixa e valida um certificado pelo gateway (evento real no Catalog, check-in simulado) |
 | `make test-certificates` | testes unitários e com PostgreSQL do serviço de certificados, dentro do pod |
+| `make test-reports` | projeções, indicadores, reembolsos, datas UTC e autorização com PostgreSQL isolado |
+| `make smoke-reports` | dashboard real de eventos, inscrições e presença, pagamentos/reembolsos pelo contrato, isolamento e persistência |
 | `make test-registration-snapshots` | verifica snapshots, capacidade e FIFO entre destinos; limpa os dados próprios do teste |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
@@ -64,9 +66,9 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / registration / checkin / certificates / whoami (Payment ainda não implementado)
+          identity / catalog-service / registration / checkin / certificates / reports / whoami (Payment ainda não implementado)
 
-PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates)
+PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates, reports)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
 CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem porta externa
 ```
@@ -80,6 +82,7 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
 | certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
+| reports | Python / FastAPI + PostgreSQL | projeção CQRS de inscrições, pagamentos, vagas e comparecimento por organização (RF11) |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |

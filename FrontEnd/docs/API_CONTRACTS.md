@@ -86,3 +86,30 @@ O perfil é uma projeção local atualizada por `identity.user.updated`; não h�
 direta ao banco do Identity. Além da inscrição e presença, a emissão valida publicação
 e cancelamento. Não exige aguardar o término do evento/atividade.
 Inelegibilidade retorna `409 application/problem+json`.
+
+## Relatórios (RF11)
+
+`GET /api/v1/reports/dashboard` exige organizer/staff pelo ForwardAuth e limita todas
+as consultas ao `org_id` autenticado. Resposta:
+
+```text
+{
+  overview: {totalEvents, publishedEvents, registrations, confirmedRegistrations,
+    registeredUsers, activityRegistrations, capacity, occupiedSeats, reservedSeats,
+    availableSeats, unlimitedEvents, occupancyRate, approvedPayments, revenue,
+    grossRevenue, refunds, checkins, attendanceRate},
+  trend: [{date, label, registrations, checkins}],  // 30 dias UTC, incluindo zeros
+  targets: [{id, eventId, kind, title, status, startsAt, endsAt, active, capacity,
+    occupied, reserved, available, registrations, confirmedRegistrations, waitlisted,
+    checkins, occupancyRate, attendanceRate}],
+  payments: {confirmed, declined, refunded, pending},
+  generatedAt, lastProjectedAt, streamConnected, registrationsWithoutDate,
+  timezone: "UTC", periodDays: 30
+}
+```
+
+Atualização a cada 5 s; `Cache-Control: no-store`. Capacidade/disponibilidade de destinos
+ilimitados são `null` nos detalhes. Totais de vagas consideram somente eventos
+publicados com capacidade finita. Receita inclui cobranças de eventos e atividades,
+com reembolsos integrais descontados; inscrição gratuita não é pagamento.
+Veja as definições completas no [Reports](../../services/reports/README.md).

@@ -2,14 +2,14 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-certificates smoke-checkin test-checkin test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events test-catalog-checkin seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-certificates smoke-checkin smoke-reports test-reports test-checkin test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events test-catalog-checkin seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
 
 build:         ## rebuilda as imagens e reinicia os deployments
 	./scripts/build-images.sh
-	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates deployment/checkin
+	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates deployment/checkin deployment/reports
 
 deploy:        ## reaplica os manifests
 	kubectl apply -k infra/k8s
@@ -32,6 +32,12 @@ smoke-certificates: ## emissão com presença antes do término, download e vali
 
 smoke-checkin: ## evento e atividade, nomes/e-mails, duplicatas, recusa e certificado com presença real
 	NAMESPACE=$(NS) node scripts/test-checkin.mjs
+
+smoke-reports: ## indicadores reais por organização, atualização, pagamento/reembolso e deduplicação
+	NAMESPACE=$(NS) node scripts/test-reports.mjs
+
+test-reports: ## projeções, agregações e autorização com PostgreSQL isolado
+	kubectl -n $(NS) exec -i deploy/reports -- python - < services/reports/test_reports.py
 
 test-checkin: ## testes Go com race detector e vet sem instalar Go no host
 	docker run --rm -v "$(CURDIR)/services/checkin:/src:ro" -w /src -e GOCACHE=/tmp/go-build -e GOPATH=/tmp/go golang:1.24 sh -c 'go test -race -count=1 ./... && go vet ./...'
@@ -74,7 +80,7 @@ db-bootstrap:  ## recria bancos/usuários que faltarem (ao adicionar um serviço
 	kubectl -n $(NS) exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 
 logs:          ## logs de todas as réplicas de um serviço: make logs s=identity
-	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, checkin, certificates, couchdb, traefik, postgres, rabbitmq, whoami)"; exit 1; }
+	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, checkin, certificates, reports, couchdb, traefik, postgres, rabbitmq, whoami)"; exit 1; }
 	kubectl -n $(NS) logs -f -l app=$(s) --all-containers --prefix --max-log-requests 10
 
 status:

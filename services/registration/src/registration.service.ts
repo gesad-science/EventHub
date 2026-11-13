@@ -18,6 +18,7 @@ export class RegistrationService {
     await this.repo.outbox(db, 'registration.seats.changed', {
       targetId: snapshot.id, kind: snapshot.kind, eventId: snapshot.event_id,
       capacity: snapshot.capacity, occupied: snapshot.occupied, reserved: snapshot.reserved - hidden,
+      pendingPayment: hidden,
       available: snapshot.capacity === null ? null : snapshot.capacity - snapshot.occupied - snapshot.reserved + hidden,
       revision: snapshot.version,
     });
@@ -92,6 +93,7 @@ export class RegistrationService {
       });
     }
     if (!pending) await this.sendCatalog(db, registration, seats);
+    else await this.project(db, seats);
     return this.repo.findRegistration(db, registration.id);
   }
 
@@ -103,6 +105,7 @@ export class RegistrationService {
       occupied: snapshot.occupied, reserved: snapshot.reserved - hidden, revision: snapshot.version,
     });
     await this.repo.requestCatalog(db, row.id, requestId);
+    await this.project(db, snapshot);
   }
 
   async advance(db: Transaction, row: RegistrationRow) {

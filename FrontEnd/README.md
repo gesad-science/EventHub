@@ -7,6 +7,10 @@ pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendente
 e expiram após 15 minutos, sem aprovação simulada. Certificados usam o serviço
 real (listagem e download da imagem PNG). Check-in usa o serviço Go com CouchDB;
 notificações ainda exibem estados vazios.
+Dashboard e Relatórios consultam o serviço Reports real a cada 5 segundos: inscrições
+recentes (30 dias UTC), receita líquida, ocupação e presença por organização.
+Eventos e atividades têm indicadores separados. Receita só aparece após eventos
+Payment confirmados, nunca por estimativa; esse serviço ainda não existe.
 
 ## Executar localmente
 

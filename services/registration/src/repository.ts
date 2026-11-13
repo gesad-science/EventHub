@@ -29,10 +29,21 @@ export class RegistrationRepository extends PrismaClient implements OnModuleDest
         'occurredAt', statement_timestamp(), 'traceparent', NULL,
         'payload', jsonb_build_object('id', id, 'participantId', user_id,
           'eventId', event_id_source, 'activityId', CASE WHEN kind = 'activity' THEN target_id END,
-          'kind', kind, 'status', status))
+          'kind', kind, 'status', status, 'createdAt', created_at))
       FROM (SELECT gen_random_uuid() AS event_id, 'registration.updated' AS type,
-        id, user_id, event_id AS event_id_source, target_id, kind, status
+        id, user_id, event_id AS event_id_source, target_id, kind, status, created_at
         FROM registrations) snapshot`;
+    await this.$executeRaw`
+      INSERT INTO outbox_events(event_id, type, envelope)
+      SELECT message_id, 'registration.seats.changed', jsonb_build_object(
+        'eventId', message_id, 'type', 'registration.seats.changed', 'version', 1,
+        'occurredAt', statement_timestamp(), 'traceparent', NULL,
+        'payload', jsonb_build_object('targetId', id, 'eventId', event_id, 'kind', kind,
+          'capacity', capacity, 'occupied', occupied, 'reserved', reserved - hidden,
+          'pendingPayment', hidden, 'revision', version))
+      FROM (SELECT gen_random_uuid() AS message_id, s.*,
+        (SELECT count(*)::int FROM registrations r
+          WHERE r.target_id=s.id AND r.status='pending_payment') AS hidden FROM snapshots s) snapshot`;
   }
 
   async projectAttendance(db: Transaction, value: {

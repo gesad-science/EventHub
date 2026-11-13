@@ -11,6 +11,7 @@ resources:
   - catalog-service/deployment.yaml
   - registration/deployment.yaml
   - certificates/deployment.yaml
+  - reports/deployment.yaml
   - checkin/couchdb.yaml
   - checkin/deployment.yaml
   - whoami/deployment.yaml

@@ -126,6 +126,35 @@ export interface DashboardMetrics {
   revenue: number
   checkins: number
   attendanceRate: number
+  confirmedRegistrations: number
+  registeredUsers: number
+  activityRegistrations: number
+  capacity: number
+  occupiedSeats: number
+  reservedSeats: number
+  availableSeats: number
+  unlimitedEvents: number
+  grossRevenue: number
+  refunds: number
+}
+
+export interface ReportDashboard {
+  overview: DashboardMetrics
+  trend: Array<{ date: string; label: string; registrations: number; checkins: number }>
+  targets: Array<{
+    id: string; eventId: string; kind: "event" | "activity"; title: string; status: string
+    startsAt: string; endsAt: string; active: boolean; capacity: number | null
+    occupied: number; reserved: number; available: number | null; registrations: number
+    confirmedRegistrations: number; waitlisted: number; checkins: number
+    occupancyRate: number; attendanceRate: number
+  }>
+  payments: { confirmed: number; declined: number; refunded: number; pending: number }
+  generatedAt: string
+  lastProjectedAt: string | null
+  streamConnected: boolean
+  registrationsWithoutDate: number
+  timezone: "UTC"
+  periodDays: 30
 }
 
 export type DemoScenario = "normal" | "notification_failure" | "service_unavailable" | "timeout"
