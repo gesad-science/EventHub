@@ -32,7 +32,14 @@ aprovação, embora já bloqueiem capacidade no Registration.
 
 Os adapters HTTP propostos e os mocks antigos de inscrição/pagamento foram
 removidos. Payment ainda não está implementado: inscrições pagas ficam pendentes
-até expirar. Outros serviços ausentes exibem placeholders explícitos ou estados
+até expirar. Certificates é real: o participante lista e baixa a imagem PNG
+(`/api/v1/certificates/me` e `/{id}/image`) e o organizador lista os da organização
+(`/managed`). Na tela **Certificados** do organizador, **Emitir certificado**
+envia `POST /api/v1/certificates`, informando ID e nome do participante e o ID do
+evento/atividade. Os motivos de inelegibilidade retornados pelo backend ficam
+visíveis no formulário. A emissão exige presença registrada e conclusão; o
+frontend não aprova nem simula elegibilidade.
+Outros serviços ausentes exibem placeholders explícitos ou estados
 vazios. Indicadores de inscrições e ocupação usam dados reais; séries temporais
 ainda não possuem backend e começam vazias.
 

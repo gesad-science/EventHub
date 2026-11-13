@@ -2,14 +2,14 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-certificates test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
 
 build:         ## rebuilda as imagens e reinicia os deployments
 	./scripts/build-images.sh
-	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration
+	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates
 
 deploy:        ## reaplica os manifests
 	kubectl apply -k infra/k8s
@@ -26,6 +26,12 @@ smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
 
 smoke-registration: ## 200/50 vagas, confirmação pelo broker, FIFO, pagamentos e cascata
 	node scripts/test-registrations.mjs
+
+smoke-certificates: ## emissão com presença e conclusão, download e validação pelo gateway
+	NAMESPACE=$(NS) bash services/certificates/test_certificates.sh
+
+test-certificates: ## testes unitários e PostgreSQL isolado dentro do pod
+	kubectl -n $(NS) exec -i deploy/certificates -- python - < services/certificates/test_certificates.py
 
 test-registration: ## testes unitários de confirmação, pagamento e FIFO
 	cd services/registration && corepack yarn test
@@ -59,7 +65,7 @@ db-bootstrap:  ## recria bancos/usuários que faltarem (ao adicionar um serviço
 	kubectl -n $(NS) exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 
 logs:          ## logs de todas as réplicas de um serviço: make logs s=identity
-	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, traefik, postgres, rabbitmq, whoami)"; exit 1; }
+	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, certificates, traefik, postgres, rabbitmq, whoami)"; exit 1; }
 	kubectl -n $(NS) logs -f -l app=$(s) --all-containers --prefix --max-log-requests 10
 
 status:

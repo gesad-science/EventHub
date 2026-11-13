@@ -921,6 +921,25 @@ export function PaymentsPage() {
 }
 
 export function OrganizerCertificatesPage() {
+  const [issuing, setIssuing] = useState(false)
+  const [participantId, setParticipantId] = useState("")
+  const [participantName, setParticipantName] = useState("")
+  const [targetId, setTargetId] = useState("")
+  const client = useQueryClient()
+  const toast = useToast()
+  const issue = useMutation({
+    mutationFn: () => services.certificate.issue({
+      participantId: participantId.trim(), participantName: participantName.trim(), targetId: targetId.trim(),
+    }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["certificates"] })
+      setIssuing(false)
+      setParticipantId("")
+      setParticipantName("")
+      setTargetId("")
+      toast("Certificado emitido")
+    },
+  })
   const query = useQuery({
     queryKey: ["certificates", "all"],
     queryFn: services.certificate.listAll,
@@ -931,9 +950,38 @@ export function OrganizerCertificatesPage() {
         eyebrow="Elegibilidade"
         title="Certificados"
         description="Acompanhe emissão e impedimentos conforme presença e conclusão."
+        action={<Button onClick={() => { issue.reset(); setIssuing(true) }}><Plus className="size-4" /> Emitir certificado</Button>}
       />
+      {issuing && (
+        <Modal open={issuing} title="Emitir certificado" onClose={() => setIssuing(false)}>
+          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); issue.mutate() }}>
+            <p className="text-sm text-[#748096]">
+              Informe o participante e o evento ou atividade da sua organização.
+              A emissão exige presença registrada e término do evento ou atividade.
+            </p>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              ID do participante
+              <Input value={participantId} onChange={(event) => setParticipantId(event.target.value)} required />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              Nome do participante
+              <Input value={participantName} onChange={(event) => setParticipantName(event.target.value)} minLength={2} maxLength={120} required />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold">
+              ID do evento ou atividade
+              <Input value={targetId} onChange={(event) => setTargetId(event.target.value)} required />
+            </label>
+            {issue.error && <ErrorState error={issue.error} />}
+            <Button type="submit" disabled={issue.isPending}>{issue.isPending ? "Emitindo..." : "Emitir"}</Button>
+          </form>
+        </Modal>
+      )}
       {query.isLoading ? (
         <LoadingState />
+      ) : query.error ? (
+        <ErrorState error={query.error} />
+      ) : !query.data?.length ? (
+        <EmptyState title="Nenhum certificado emitido" description="Emita certificados para participantes com presença registrada após o término do evento ou atividade." />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {query.data?.map((item) => (
@@ -945,11 +993,14 @@ export function OrganizerCertificatesPage() {
                 <Badge status={item.status} />
               </div>
               <h3 className="mt-4 text-sm font-semibold">
-                {item.participantId}
+                {item.participantName ?? item.participantId}
               </h3>
               <p className="mt-1 text-xs text-[#7a8699]">
-                Atividade: {item.activityId}
+                {item.title ? `${item.title}${item.eventTitle ? ` · ${item.eventTitle}` : ""}` : `Atividade: ${item.activityId}`}
               </p>
+              {item.code && (
+                <p className="mt-1 font-mono text-xs text-[#7a8699]">{item.code}</p>
+              )}
               {item.reason && (
                 <p className="mt-3 rounded-lg bg-slate-50 p-2 text-xs text-[#677389]">
                   {item.reason}

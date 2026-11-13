@@ -97,6 +97,10 @@ export interface Certificate {
   status: "available" | "pending" | "ineligible"
   reason?: string
   issuedAt?: string
+  code?: string
+  title?: string
+  eventTitle?: string
+  participantName?: string
 }
 
 export interface DashboardMetrics {

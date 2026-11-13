@@ -31,7 +31,7 @@ export const mockServices: Pick<Services, "payment" | "notification" | "checkin"
     markRead: unavailable,
   },
   checkin: { register: unavailable },
-  certificate: { async listMine() { return [] }, async listAll() { organizer(); return [] }, get: unavailable },
+  certificate: { issue: unavailable, async listMine() { return [] }, async listAll() { organizer(); return [] }, get: unavailable, downloadImage: unavailable },
   report: {
     async overview() {
       organizer()

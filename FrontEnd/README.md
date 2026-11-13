@@ -4,8 +4,9 @@ Aplicação React/Vite para consultar e administrar eventos acadêmicos.
 O catálogo, a identidade e as inscrições usam serviços reais pelo Traefik.
 O Registration controla vagas em PostgreSQL e atualiza a projeção do catálogo
 pelo RabbitMQ. Payment ainda não existe: inscrições pagas permanecem pendentes
-e expiram após 15 minutos, sem aprovação simulada. Notificações e certificados
-exibem estados vazios; check-in ainda não está disponível.
+e expiram após 15 minutos, sem aprovação simulada. Certificados usam o serviço
+real (listagem e download da imagem PNG); notificações exibem estados vazios e o
+check-in ainda não está disponível.
 
 ## Executar localmente
 
@@ -77,6 +78,24 @@ gateway, inicie o Vite com `EVENTHUB_GATEWAY_URL=http://host:porta npm run dev`.
 O token fica no `sessionStorage` da aba; sair remove o token. Em produção é
 necessário servir o build e configurar um proxy reverso equivalente. Definir
 `VITE_API_BASE_URL` para outra origem exige também CORS no gateway.
+
+## Certificados (RF10)
+
+Na área do organizador, abra **Certificados → Emitir certificado**. Informe ID
+e nome do participante e ID do evento ou atividade da sua organização. O backend
+aceita a emissão somente após o término e com presença registrada. Uma tentativa
+inelegível mostra os motivos no formulário; repetir a emissão retorna o mesmo
+certificado. O participante encontra o resultado em **Meus certificados** e
+pode baixar a imagem PNG com código de validação.
+
+O Checkin ainda não existe: presença deve chegar ao serviço pelo evento
+`attendance.checked_in`. Não há aprovação fictícia no frontend. Para testar esse
+contrato no cluster, use `make smoke-certificates` na raiz (o teste publica uma
+presença apenas para seu próprio participante de teste).
+
+Se as rotas retornarem 404 após integrar a branch, execute `make up` na raiz
+para criar banco, deployment, service e rotas do Certificates no Kubernetes.
+`GET /health/certificates` e `/certificates/docs` devem retornar 200 pelo gateway.
 
 ## Configuração
 

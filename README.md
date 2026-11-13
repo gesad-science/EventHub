@@ -35,6 +35,8 @@ Outros comandos:
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
 | `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, pagamentos pelo broker, cascata e expiração |
 | `make test-registration` | testes unitários do protocolo de confirmação, pagamentos e fila |
+| `make smoke-certificates` | emite, baixa e valida um certificado pelo gateway (evento real no Catalog, check-in simulado) |
+| `make test-certificates` | testes unitários e com PostgreSQL do serviço de certificados, dentro do pod |
 | `make test-registration-snapshots` | verifica snapshots, capacidade e FIFO entre destinos; limpa os dados próprios do teste |
 | `make status` | pods, services e rotas |
 | `make logs s=identity` | logs de um serviço |
@@ -59,9 +61,9 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / registration / whoami (Payment ainda não implementado)
+          identity / catalog-service / registration / certificates / whoami (Payment ainda não implementado)
 
-PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment)
+PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
 ```
 
@@ -70,8 +72,8 @@ RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum p
 | Traefik | Helm chart `traefik/traefik` 42.1.2 (Traefik v3.7) | único ponto de entrada; roteia por `IngressRoute`, rate limit no login |
 | identity | TS / Fastify + `pg` + `jose` | cadastro, login, emissão do JWT RS256, JWKS público |
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
-| catalog-service | Python / FastAPI + SQLAlchemy | CRUD, consultas CQRS e confirmação das projeções de inscrições |
-| registration | TS / NestJS + Prisma | inscrições, capacidade, FIFO, confirmação assíncrona, pagamentos por eventos, cancelamento e expiração |
+| catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
+| registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, cancelamento, outbox e expiração |
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
@@ -152,7 +154,7 @@ Com o gateway acessível em `localhost:8080` (ou `GATEWAY_URL` configurada),
 `make smoke-organizer` verifica cadastro, login, gestão e isolamento entre
 organizações. O teste cria contas e um evento cancelado que permanecem no banco.
 
-Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog` (ambos testam a conexão com o banco) e `GET /health/auth-verifier`.
+Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog`, `GET /health/certificates` (testam a conexão com o banco) e `GET /health/auth-verifier`.
 
 Usuários de demonstração (senha `eventhub-demo`, em `infra/k8s/secrets/identity.env`): `organizer@eventhub.local` e `staff@eventhub.local`, ambos na organização `00000000-0000-4000-8000-000000000001`.
 
@@ -181,6 +183,36 @@ docs/                 enunciado e diagrama de arquitetura
 ```
 
 Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Se ele tiver banco, o banco e o usuário já existem (`<nome>`, senha `<NOME>_DB_PASSWORD` no secret `postgres-credentials`).
+## Certificados
+
+Detalhes em [`services/certificates/README.md`](services/certificates/README.md). OpenAPI em `/certificates/docs`.
+
+- `POST /api/v1/certificates` (organizer/staff) `{ participantId, participantName, targetId }`: emite o certificado
+  e gera a imagem PNG com o nome e um código de autenticação (`EH-XXXX-XXXX-XXXX`). Repetir devolve o mesmo certificado.
+- `GET /api/v1/certificates/me`, `/managed`, `/{id}` e `/{id}/image`: consultas do participante e da organização.
+- `GET /api/v1/public/certificates/validate/{code}` (público): `{ "valid": true | false }`.
+
+RN06: só emite depois do término da atividade, com o evento publicado e presença registrada
+(`attendance.checked_in`, que o Checkin vai publicar). O deployment usa
+`ELIGIBILITY_MODE=attendance`: inscrição confirmada não substitui presença no
+fluxo RF10. O modo `registration` é apenas uma alternativa de demonstração e
+não deve ser habilitado para validar a regra de presença.
+RN07: organizador só emite e lê certificados da própria organização.
+O serviço mantém uma cópia local das atividades (`catalog.*`) e publica `certificate.issued` via outbox.
+
+Na interface do organizador, use **Certificados → Emitir certificado** e informe
+ID e nome do participante e ID do evento/atividade. Inelegibilidade mostra os
+motivos na tela. O participante consulta e baixa o PNG em **Meus certificados**.
+
+Num cluster que já existia, `make up` cria o banco `certificates` (a senha nova é acrescentada a
+`infra/k8s/secrets/postgres.env` pelo `gen-secrets.sh`), o deployment e as rotas do gateway.
+Atualizar apenas o frontend sem aplicar a infraestrutura deixa essas rotas em 404.
+Depois de `make up`, `GET /health/certificates` deve retornar 200. Execute
+`make test-certificates` para testar regras e PostgreSQL, e `make smoke-certificates`
+para testar emissão, recusa por falta de presença/conclusão, PNG e validação pelo
+gateway. O smoke simula somente o check-in do participante criado pelo próprio teste;
+não implementa Checkin nem altera presenças de outros participantes.
+
 ## Catálogo
 
 Eventos (RF02), programação (RF03) e consulta/busca (RF04), usando FastAPI, SQLAlchemy e o banco `catalog` no PostgreSQL compartilhado. O serviço é incluído em `make up`. A documentação OpenAPI fica em `/catalog/docs` pelo gateway.

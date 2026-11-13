@@ -76,9 +76,11 @@ export interface CheckinService {
 }
 
 export interface CertificateService {
+  issue(input: { participantId: string; participantName: string; targetId: string }): Promise<Certificate>
   listMine(): Promise<Certificate[]>
   listAll(): Promise<Certificate[]>
   get(id: string): Promise<Certificate>
+  downloadImage(id: string): Promise<Blob>
 }
 
 export interface ReportService {
