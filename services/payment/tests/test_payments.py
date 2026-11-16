@@ -214,6 +214,16 @@ async def test_cancelled_registration_paid_later_is_refunded(client, service, pr
     assert [e["type"] for e in await outbox(pool)] == ["payment.refunded"]
 
 
+async def test_declined_registration_closes_checkout(client, service, provider, pool):
+    payment = await create(client)
+    outcome = await service.handle_registration_event(
+        registration_event("registration.declined", payment["registrationId"]), "registration.declined")
+    assert outcome == "CANCELLED"
+    await service.sync_once()
+    assert next(iter(provider.checkouts.values()))["status"] == "cancelled"
+    assert await outbox(pool) == []
+
+
 async def test_refund_requested_with_provider_retry(client, service, provider, pool):
     payment = await create(client)
     await send_webhook(client, provider, payment)

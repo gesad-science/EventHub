@@ -47,7 +47,7 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 |---|---|---|
 | Catalog | `catalog.activity.published/updated`, `catalog.event.cancelled` | `registration.seats.changed` |
 | Registration | `registration.confirmed/cancelled/expired/declined/waitlisted/promoted/updated/seats.changed/refund_requested/catalog.requested/payment.requested` | `catalog.activity.*`, `catalog.event.*`, `catalog.registration.*`, `payment.confirmed/declined`, `attendance.checked_in` |
-| Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/refund_requested` |
+| Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/declined/refund_requested` |
 | Notification | — | `registration.*`, `payment.*`, `catalog.event.cancelled`, `certificate.issued` |
 | Checkin | `attendance.checked_in` | `registration.confirmed/cancelled` |
 | Certificates | `certificate.issued` | `attendance.checked_in`, `catalog.activity.*`, `catalog.event.*`, `registration.confirmed/cancelled` |
@@ -84,4 +84,4 @@ Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payloa
 
 ## Estado atual
 
-Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. Catalog, Registration, Payment, Fake Provider, Checkin, Certificates, Reports e Notification implementados e no minikube. O Registration chama `POST /payments` (circuit breaker) e consome `payment.confirmed/declined`; o Payment consome `registration.expired/cancelled/refund_requested` (`make smoke-payment` testa só o Payment fazendo o papel do Registration; `make smoke-registration` testa a saga completa pelo checkout do Fake Provider). Certificates: ver `services/certificates/README.md`; o critério de presença usa `attendance.checked_in`. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak.
+Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. Catalog, Registration, Payment, Fake Provider, Checkin, Certificates, Reports e Notification implementados e no minikube. O Registration chama `POST /payments` (circuit breaker) e consome `payment.confirmed/declined`; o Payment consome `registration.expired/cancelled/declined/refund_requested` (`make smoke-payment` testa só o Payment fazendo o papel do Registration; `make smoke-registration` testa a saga completa pelo checkout do Fake Provider). Certificates: ver `services/certificates/README.md`; o critério de presença usa `attendance.checked_in`. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak.

@@ -171,8 +171,9 @@ Falhas:
   processo): um worker com `FOR UPDATE SKIP LOCKED` cria a cobrança e grava o
   `checkoutUrl`, que aparece em "Minhas inscrições" e no e-mail do Notification.
   Sem Payment, a reserva expira.
-- **Expiração e cancelamento:** `registration.expired` e `registration.cancelled`
-  fazem o Payment cancelar o checkout ou estornar o que já foi pago.
+- **Expiração, cancelamento e recusa:** `registration.expired`, `registration.cancelled`
+  e `registration.declined` fazem o Payment cancelar o checkout; `registration.cancelled`
+  e `registration.refund_requested` estornam o que já foi pago.
 
 Configuração: `PAYMENT_URL` (padrão `http://payment`), `PAYMENT_TIMEOUT_MS`
 (2000), `PAYMENT_BREAKER_VOLUME` (5) e `PAYMENT_BREAKER_RESET_MS` (10000).

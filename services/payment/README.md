@@ -77,12 +77,13 @@ O `checkoutUrl` só vem preenchido enquanto a cobrança está `PENDING`.
 PENDING ──webhook aprovado──► CONFIRMED ──registration.refund_requested / cancelled──► REFUND_PENDING ──► REFUNDED
    │ ──webhook recusado───► DECLINED
    │ ──registration.expired──► EXPIRED ──pagou mesmo assim (corrida)──► CONFIRMED (late=true)
-   └ ──registration.cancelled─► CANCELLED ──pagou mesmo assim──► REFUND_PENDING ──► REFUNDED
+   └ ──registration.cancelled / declined─► CANCELLED ──pagou mesmo assim──► REFUND_PENDING ──► REFUNDED
 ```
 
 - **Pagamento depois da expiração:** o dinheiro entrou, então a cobrança vira `CONFIRMED` e o `payment.confirmed` sai com `late: true`. O Registration decide: confirma se ainda houver vaga, senão publica `registration.refund_requested`.
 - **Pagamento depois do cancelamento:** o Payment estorna direto, sem passar pelo Registration.
 - **Cancelar uma inscrição já paga:** o `registration.cancelled` faz o Payment estornar. A política de quando o participante pode cancelar fica no Registration.
+- **Inscrição recusada (`registration.declined`):** compensação da saga (Payment indisponível no meio da requisição, evento pai com pagamento recusado, Catalog recusou). Uma cobrança `PENDING` é cancelada e o checkout fechado no provedor, para o participante não pagar uma inscrição que já não existe. Se ela já estava paga, o Registration publica `registration.refund_requested`.
 
 ## Eventos
 
@@ -96,7 +97,7 @@ O envelope segue o padrão do projeto: `{ eventId, type, version, occurredAt, tr
 | `payment.declined` | `reason` (ex.: `card_declined`) |
 | `payment.refunded` | `refundId`, `refundedAt` |
 
-**Consumidos** (fila `q.payment`): `registration.expired`, `registration.cancelled` e `registration.refund_requested`, todos com `payload.registrationId`. A deduplicação é pelo `eventId` (tabela `processed_events`). Um evento sem `eventId` ou sem `registrationId` vai direto para a DLQ. Um erro transitório devolve a mensagem para a fila; depois de 5 entregas ela vai para a DLQ.
+**Consumidos** (fila `q.payment`): `registration.expired`, `registration.cancelled`, `registration.declined` e `registration.refund_requested`, todos com `payload.registrationId`. A deduplicação é pelo `eventId` (tabela `processed_events`). Um evento sem `eventId` ou sem `registrationId` vai direto para a DLQ. Um erro transitório devolve a mensagem para a fila; depois de 5 entregas ela vai para a DLQ.
 
 ## Confiabilidade
 

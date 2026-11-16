@@ -33,6 +33,9 @@ def test_registration_fact_transitions():
     assert (t.status, t.action) == (Status.CANCELLED, Action.CANCEL)
     t = on_registration_fact(Status.CONFIRMED, RegistrationFact.CANCELLED)
     assert (t.status, t.action) == (Status.REFUND_PENDING, Action.REFUND)
+    t = on_registration_fact(Status.PENDING, RegistrationFact.DECLINED)
+    assert (t.status, t.action, t.event) == (Status.CANCELLED, Action.CANCEL, None)
+    assert on_registration_fact(Status.CONFIRMED, RegistrationFact.DECLINED) is None
     t = on_registration_fact(Status.CONFIRMED, RegistrationFact.REFUND_REQUESTED)
     assert (t.status, t.action) == (Status.REFUND_PENDING, Action.REFUND)
     assert on_registration_fact(Status.PENDING, RegistrationFact.REFUND_REQUESTED) is None

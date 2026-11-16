@@ -24,6 +24,7 @@ class Action(StrEnum):
 class RegistrationFact(StrEnum):
     EXPIRED = "registration.expired"
     CANCELLED = "registration.cancelled"
+    DECLINED = "registration.declined"
     REFUND_REQUESTED = "registration.refund_requested"
 
 
@@ -70,6 +71,12 @@ def on_registration_fact(current: Status, fact: RegistrationFact) -> Transition 
             return Transition(Status.CANCELLED, action=Action.CANCEL)
         if current is Status.CONFIRMED:
             return Transition(Status.REFUND_PENDING, action=Action.REFUND)
+        return None
+    if fact is RegistrationFact.DECLINED:
+        # Compensação da saga (Payment indisponível no meio da requisição, evento pai recusado, Catalog
+        # recusou): fecha o checkout. Se já estava pago, o Registration publica refund_requested.
+        if current is Status.PENDING:
+            return Transition(Status.CANCELLED, action=Action.CANCEL)
         return None
     if current is Status.CONFIRMED:
         return Transition(Status.REFUND_PENDING, action=Action.REFUND)
