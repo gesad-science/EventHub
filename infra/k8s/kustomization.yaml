@@ -14,12 +14,20 @@ resources:
   - payment/networkpolicy.yaml
   - fake-provider/deployment.yaml
   - fake-provider/networkpolicy.yaml
+  - certificates/deployment.yaml
+  - reports/deployment.yaml
+  - notification/deployment.yaml
+  - notification/mailpit.yaml
+  - checkin/couchdb.yaml
+  - checkin/deployment.yaml
   - whoami/deployment.yaml
   - gateway/middlewares.yaml
   - gateway/routes.yaml
 
 # Os arquivos em secrets/ são gerados por scripts/gen-secrets.sh e ficam fora do git.
 secretGenerator:
+  - name: checkin-credentials
+    envs: [secrets/checkin.env]
   - name: postgres-credentials
     envs: [secrets/postgres.env]
   - name: rabbitmq-credentials

@@ -29,6 +29,7 @@ import {
   ReportsPage,
 } from "@/pages/organizer"
 import { ForbiddenPage, NotFoundPage } from "@/pages/errors"
+import { TargetCheckinPage } from "@/pages/checkin"
 
 export const router = createBrowserRouter(
   [
@@ -112,6 +113,7 @@ export const router = createBrowserRouter(
                   Component: OrganizerRegistrationsPage,
                 },
                 { path: "organizador/checkin", Component: CheckinPage },
+                { path: "organizador/checkin/:targetId", Component: TargetCheckinPage },
                 { path: "organizador/pagamentos", Component: PaymentsPage },
                 {
                   path: "organizador/certificados",

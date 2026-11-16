@@ -101,10 +101,131 @@ spec:
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
+  name: checkin
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: PathPrefix(`/api/v1/checkins/`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth-organizer
+      services:
+        - name: checkin
+          port: 80
+    - kind: Rule
+      match: Path(`/checkin/docs`) || Path(`/checkin/openapi.json`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: checkin
+          port: 80
+---
+# Prioridades explícitas: /api/v1/public/ pertence ao catálogo, exceto a validação de
+# certificados; emissão e remoção exigem organizer/staff já no gateway.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: certificates
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: PathPrefix(`/api/v1/public/certificates/`)
+      priority: 1000
+      middlewares:
+        - name: strip-identity-headers
+        - name: auth-ratelimit
+      services:
+        - name: certificates
+          port: 80
+    - kind: Rule
+      match: (Path(`/api/v1/certificates`) && Method(`POST`)) || (PathPrefix(`/api/v1/certificates/`) && Method(`DELETE`))
+      priority: 900
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth-organizer
+      services:
+        - name: certificates
+          port: 80
+    - kind: Rule
+      match: Path(`/api/v1/certificates`) || PathPrefix(`/api/v1/certificates/`)
+      priority: 800
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth
+      services:
+        - name: certificates
+          port: 80
+    - kind: Rule
+      match: Path(`/certificates/docs`) || Path(`/certificates/openapi.json`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: certificates
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: reports
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: PathPrefix(`/api/v1/reports/`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: jwt-auth-organizer
+      services:
+        - name: reports
+          port: 80
+    - kind: Rule
+      match: Path(`/reports/docs`) || Path(`/reports/openapi.json`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: reports
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: notification-docs
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Path(`/notification/docs`) || Path(`/notification/openapi.json`)
+      middlewares:
+        - name: strip-identity-headers
+      services:
+        - name: notification
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
   name: health
 spec:
   entryPoints: [web]
   routes:
+    - kind: Rule
+      match: Path(`/health/notification`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: health-ready
+      services:
+        - name: notification
+          port: 80
+    - kind: Rule
+      match: Path(`/health/reports`)
+      middlewares:
+        - name: strip-identity-headers
+        - name: health-ready
+      services:
+        - name: reports
+          port: 80
     # /health/ready do identity também testa a conexão com o banco.
     - kind: Rule
       match: Path(`/health/registration`)
@@ -148,6 +269,20 @@ spec:
         - name: health-live
       services:
         - name: fake-provider
+          port: 80
+    - kind: Rule
+      match: Path(`/health/certificates`)
+      middlewares:
+        - name: health-ready
+      services:
+        - name: certificates
+          port: 80
+    - kind: Rule
+      match: Path(`/health/checkin`)
+      middlewares:
+        - name: health-ready
+      services:
+        - name: checkin
           port: 80
 ---
 # Payment: pelo gateway só leitura e o webhook. POST /payments é interno (só o Registration chama,

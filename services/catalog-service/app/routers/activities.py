@@ -70,7 +70,7 @@ def update_activity(body: ActivityUpdate, activity: Activity = Depends(owned_act
         raise HTTPException(409, "Atividade cancelada não pode ser editada")
     data = body.model_dump(exclude_unset=True, exclude={"responsibles"})
     for non_null in ("title", "starts_at", "ends_at", "type", "price", "currency",
-                     "registration_required"):
+                     "registration_required", "waitlist_enabled"):
         if non_null in data and data[non_null] is None:
             raise HTTPException(422, f"{non_null} não pode ser nulo")
     g = lambda k: data.get(k, getattr(activity, k))  # noqa: E731

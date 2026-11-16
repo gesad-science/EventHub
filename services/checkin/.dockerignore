@@ -1,0 +1,5 @@
+.cache
+.git
+.env
+checkin
+coverage.out

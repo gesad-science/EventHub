@@ -225,7 +225,7 @@ function RegistrationRow({
         </Link>
       )}
       {actions &&
-        ["confirmed", "pending_payment"].includes(
+        ["confirmed", "pending_payment", "pending_catalog", "waitlisted"].includes(
           registration.status,
         ) && (
           <Button
@@ -267,6 +267,8 @@ export function RegistrationsPage() {
           <option value="">Todos os status</option>
           <option value="confirmed">Confirmada</option>
           <option value="pending_payment">Pagamento pendente</option>
+          <option value="pending_catalog">Confirmando</option>
+          <option value="waitlisted">Lista de espera</option>
           <option value="expired">Expirada</option>
           <option value="cancelled">Cancelada</option>
         </Select>
@@ -301,20 +303,28 @@ export function CheckoutPage() {
   })
   if (registration.isLoading) return <LoadingState />
   if (registration.error || !registration.data) return <ErrorState error={registration.error} />
+  const { status, checkoutUrl, price } = registration.data
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        eyebrow="Pagamento pendente"
-        title="Inscrição aguardando confirmação"
-        description="O serviço Payment ainda não está disponível. Não há aprovação simulada."
+        eyebrow="Pagamento"
+        title={status === "pending_payment" ? "Inscrição aguardando pagamento" : "Situação do pagamento"}
+        description="O pagamento é feito na página do provedor. A confirmação chega pelo Payment e atualiza esta tela."
       />
       <Card className="p-6">
-        <Badge status={registration.data.status} />
-        <p className="mt-4">Valor desta inscrição: {money(registration.data.price)}.</p>
+        <Badge status={status} />
+        <p className="mt-4">Valor desta inscrição: {money(price)}.</p>
+        {status === "pending_payment" && (checkoutUrl ? (
+          <a href={checkoutUrl}><Button className="mt-5">Pagar agora</Button></a>
+        ) : (
+          <p className="mt-4 text-sm">{price > 0 ? "Gerando o link de pagamento…" : "Aguardando o pagamento da inscrição no evento."}</p>
+        ))}
+        {status === "pending_catalog" && <p className="mt-4 text-sm">Pagamento aprovado. Confirmando a inscrição.</p>}
+        {status === "declined" && <p className="mt-4 text-sm">Pagamento recusado ou indisponível. A vaga foi liberada.</p>}
         <p className="mt-4 text-sm">A inscrição no evento e nas atividades pagas exige pagamentos separados.
           Uma atividade gratuita também aguarda a confirmação do evento quando ele é pago.</p>
         <p className="mt-4 text-sm">Reservas pendentes expiram após 15 minutos e liberam as vagas.</p>
-        <Link to="/app/inscricoes"><Button className="mt-5">Minhas inscrições</Button></Link>
+        <Link to="/app/inscricoes"><Button variant="secondary" className="mt-5">Minhas inscrições</Button></Link>
       </Card>
     </div>
   )
@@ -326,22 +336,16 @@ export function CertificatesPage() {
     queryFn: services.certificate.listMine,
   })
   const toast = useToast()
-  const download = async (id: string) => {
+  const download = async (id: string, code?: string) => {
     try {
-      const certificate = await services.certificate.get(id)
-      const blob = new Blob(
-        [
-          `EVENTHUB\n\nCertificado demonstrativo\n\nParticipante elegível\nAtividade: ${certificate.activityId}\nEmissão: ${certificate.issuedAt}`,
-        ],
-        { type: "text/plain" },
-      )
+      const blob = await services.certificate.downloadImage(id)
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
-      a.download = `certificado-${id}.txt`
+      a.download = `certificado-${code ?? id}.png`
       a.click()
       URL.revokeObjectURL(url)
-      toast("Certificado demonstrativo baixado")
+      toast("Certificado baixado")
     } catch (error) {
       toast(
         error instanceof Error ? error.message : "Certificado indisponível.",
@@ -354,7 +358,7 @@ export function CertificatesPage() {
       <PageHeader
         eyebrow="Conquistas"
         title="Meus certificados"
-        description="Certificados são liberados somente após conclusão e presença mínima."
+        description="Certificados são emitidos pela organização com inscrição confirmada e presença registrada, mesmo antes do término."
       />
       {query.isLoading ? (
         <LoadingState />
@@ -375,18 +379,20 @@ export function CertificatesPage() {
               </span>
               <div className="flex-1">
                 <div className="flex items-center justify-between gap-3">
-                  <h3 className="font-semibold">Certificado de participação</h3>
+                  <h3 className="font-semibold">{certificate.title ?? "Certificado de participação"}</h3>
                   <Badge status={certificate.status} />
                 </div>
                 <p className="mt-2 text-xs leading-5 text-[#748096]">
                   {certificate.reason ||
                     `Emitido em ${date(certificate.issuedAt!)}`}
+                  {certificate.eventTitle && <><br />Evento: {certificate.eventTitle}</>}
+                  {certificate.code && <><br />Código de autenticação: <span className="font-mono">{certificate.code}</span></>}
                 </p>
                 {certificate.status === "available" && (
                   <Button
                     className="mt-4"
                     variant="secondary"
-                    onClick={() => download(certificate.id)}
+                    onClick={() => download(certificate.id, certificate.code)}
                   >
                     <Download className="size-4" /> Baixar certificado
                   </Button>

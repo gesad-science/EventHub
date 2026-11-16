@@ -31,14 +31,16 @@ describe("inscrições HTTP", () => {
     expect(init.headers.get("Authorization")).toBe(["Bearer", "token-teste"].join(" "))
   })
 
-  it("preserva preço e prazo de atividade paga pendente", async () => {
+  it("preserva preço, prazo e checkout de atividade paga pendente", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({
       ...registration, kind: "activity", activityId: "activity-id",
       status: "pending_payment", price: 5, expiresAt: "2027-01-01T10:15:00Z",
-    }, 201)))
+      checkoutUrl: "http://localhost:8080/provider/checkout/chk_1",
+    }, 202)))
     expect(await registrationService.create("activity-id", "key")).toMatchObject({
       kind: "activity", eventId: "event-id", price: 5,
       status: "pending_payment", expiresAt: "2027-01-01T10:15:00Z",
+      checkoutUrl: "http://localhost:8080/provider/checkout/chk_1",
     })
   })
 

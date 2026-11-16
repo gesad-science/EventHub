@@ -6,7 +6,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Activity, ActivityStatus, ActivityType, Event, EventStatus, Modality
+from app.models import ActivityStatus, ActivityType, EventStatus, Modality
+from app.read_models import CatalogActivity as Activity, CatalogEvent as Event
 from app.schemas import ActivityOut, Page, PublicEventOut
 
 router = APIRouter(prefix="/api/v1/public")

@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: couchdb
+spec:
+  serviceName: couchdb
+  replicas: 1
+  selector:
+    matchLabels: { app: couchdb }
+  template:
+    metadata:
+      labels: { app: couchdb }
+    spec:
+      initContainers:
+        - name: config
+          image: couchdb:3.4.3
+          command: ["/bin/sh", "-ec", "cp /config/single-node.ini /writable/single-node.ini; chown 5984:5984 /writable /writable/single-node.ini"]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: writable-config
+              mountPath: /writable
+      containers:
+        - name: couchdb
+          image: couchdb:3.4.3
+          ports:
+            - name: http
+              containerPort: 5984
+          env:
+            - name: COUCHDB_USER
+              valueFrom:
+                secretKeyRef: { name: checkin-credentials, key: COUCHDB_USER }
+            - name: COUCHDB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: checkin-credentials, key: COUCHDB_PASSWORD }
+          volumeMounts:
+            - name: data
+              mountPath: /opt/couchdb/data
+            - name: writable-config
+              mountPath: /opt/couchdb/etc/local.d
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", 'curl -fsS -u "$COUCHDB_USER:$COUCHDB_PASSWORD" http://127.0.0.1:5984/_up >/dev/null']
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", 'curl -fsS -u "$COUCHDB_USER:$COUCHDB_PASSWORD" http://127.0.0.1:5984/_up >/dev/null']
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+      volumes:
+        - name: writable-config
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: couchdb-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: couchdb
+spec:
+  selector: { app: couchdb }
+  ports:
+    - name: http
+      port: 5984
+      targetPort: http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: couchdb-config
+data:
+  single-node.ini: |
+    [couchdb]
+    single_node = true
+    [chttpd]
+    require_valid_user = true
