@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment
+spec:
+  # Duas réplicas de propósito: relay do outbox, worker e consumer usam SKIP LOCKED/dedupe,
+  # nada de estado em memória.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: payment
+  template:
+    metadata:
+      labels:
+        app: payment
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: payment
+          image: eventhub/payment:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: PAYMENT_DB_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://payment:$(DB_PASSWORD)@postgres:5432/payment
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-credentials
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-credentials
+                  key: RABBITMQ_PASSWORD
+            - name: RABBITMQ_URL
+              value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq:5672/
+            - name: PROVIDER_API_URL
+              value: http://fake-provider
+            - name: PROVIDER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: payment-provider
+                  key: PROVIDER_API_KEY
+            - name: PROVIDER_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: payment-provider
+                  key: PROVIDER_WEBHOOK_SECRET
+            # O Registration dá 2 s para o POST /payments; a chamada ao provedor tem que caber nisso.
+            - name: PROVIDER_TIMEOUT_SECONDS
+              value: "1.5"
+            - name: CHECKOUT_RETURN_URL
+              value: http://localhost:5173/app/inscricoes
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment
+spec:
+  selector:
+    app: payment
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

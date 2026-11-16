@@ -24,14 +24,14 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 |---|---|---|---|
 | Identity | Cadastro, login, emissão do JWT (RF01) | TS / Fastify + pg + jose | feito |
 | Auth Verifier | ForwardAuth do Traefik | TS / Fastify + jose | feito |
-| Catalog | Eventos, atividades, programação, busca (RF02–04) | Python / FastAPI | implementar |
-| Registration | Inscrições, vagas, lista de espera, orquestração da saga de pagamento (RF05–06, RN01–04) | TS / NestJS + Prisma | implementar |
-| Payment | Cobranças, integração com o provedor, webhook (RF07) | Python / FastAPI | implementar |
-| Fake Provider | Simula o provedor externo (`PROVIDER_MODE=approve\|decline\|timeout\|random`) | Python / FastAPI | implementar |
-| Notification | E-mails a partir de eventos, enviados ao Mailpit (RF08, RN05) | TS | simular apenas |
-| Checkin | Check-in (RF09) | — | implementar |
+| Catalog | Eventos, atividades, programação, busca (RF02–04) | Python / FastAPI + SQLAlchemy | feito |
+| Registration | Inscrições, vagas, lista de espera, orquestração da saga de pagamento (RF05–06, RN01–04) | TS / NestJS + Prisma + opossum | feito |
+| Payment | Cobranças, integração com o provedor, webhook (RF07) | Python / FastAPI + asyncpg + aio-pika | feito |
+| Fake Provider | Simula o provedor externo: checkout hospedado, cartão `4242…` aprova e `1111…` recusa (`PROVIDER_MODE=card\|approve\|decline\|timeout\|random`) | Python / FastAPI | feito |
+| Notification | E-mails a partir de eventos, enviados ao Mailpit (RF08, RN05) | Python / FastAPI | feito |
+| Checkin | Check-in (RF09) | Go + CouchDB | feito |
 | Certificates | Certificados após a atividade (RF10, RN06): imagem PNG, código de autenticação, validação pública | Python / FastAPI + SQLAlchemy + Pillow | feito |
-| Reports | Projeção CQRS com indicadores (RF11) | — | implementar (implementar se sobrar tempo) |
+| Reports | Projeção CQRS com indicadores (RF11) | Python / FastAPI | feito |
 
 ## Comunicação
 
@@ -47,7 +47,7 @@ O grupo trabalha com Python e TypeScript. Não usar Go (no máximo no Notificati
 |---|---|---|
 | Catalog | `catalog.activity.published/updated`, `catalog.event.cancelled` | `registration.seats.changed` |
 | Registration | `registration.confirmed/cancelled/expired/declined/waitlisted/promoted/updated/seats.changed/refund_requested/catalog.requested/payment.requested` | `catalog.activity.*`, `catalog.event.*`, `catalog.registration.*`, `payment.confirmed/declined`, `attendance.checked_in` |
-| Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/refund_requested` |
+| Payment | `payment.confirmed/declined/refunded` | `registration.expired/cancelled/declined/refund_requested` |
 | Notification | — | `registration.*`, `payment.*`, `catalog.event.cancelled`, `certificate.issued` |
 | Checkin | `attendance.checked_in` | `registration.confirmed/cancelled` |
 | Certificates | `certificate.issued` | `attendance.checked_in`, `catalog.activity.*`, `catalog.event.*`, `registration.confirmed/cancelled` |
@@ -63,8 +63,9 @@ Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payloa
 - **Saga orquestrada pelo Registration.** O usuário chama só o Registration. Atividade paga: `PENDING_PAYMENT` (TTL de 15 min) → o Registration chama o Payment → o `checkoutUrl` volta na resposta. O resultado chega pelo broker e a inscrição vira `CONFIRMED` ou `PAYMENT_FAILED`. Um job expira as reservas vencidas (`EXPIRED`). Payment fora do ar ou circuit breaker aberto: a vaga é liberada e a resposta é 503. Pagamento que chega depois da expiração: confirma se ainda houver vaga, senão publica `refund_requested`.
 - **Transactional Outbox** no Registration, no Payment e no Catalog. O relay e o job de expiração usam `FOR UPDATE SKIP LOCKED`.
 - **Idempotência:** `Idempotency-Key` em `POST /registrations`; pagamento único por `registration_id`; índice único parcial em `(activity_id, user_id)` para inscrições ativas.
-- **Segurança:** só o Traefik expõe porta. O Fake Provider fica numa rede Docker `external` separada e só alcança o Traefik. Segredos ficam no `.env` (fora do git); o repositório tem `.env.example`. Autorização fina em cada serviço (RN07: `X-Org-Id` igual ao `org_id` do evento). Não há autenticação entre serviços no protótipo (recorte assumido).
+- **Segurança:** só o Traefik expõe porta. NetworkPolicies (o kindnet do minikube aplica): o Fake Provider só recebe do Payment e do Traefik e só sai para o Traefik (e DNS); o Payment só recebe do Traefik e de pods `app=registration`. Segredos ficam no `.env` (fora do git); o repositório tem `.env.example`. Autorização fina em cada serviço (RN07: `X-Org-Id` igual ao `org_id` do evento). Não há autenticação entre serviços no protótipo (recorte assumido).
 - **Erros:** `application/problem+json`. Todos os serviços têm `GET /health` e OpenAPI.
+- **Contrato do Payment** (detalhes em `services/payment/README.md`): `POST /payments` com `{ registrationId, userId, amountCents, currency?, activityId?, eventId?, orgId?, description?, expiresAt? }` → `201` com `checkoutUrl` (`200` em retry, `503` com o provedor fora). Valores em centavos e status em maiúsculas (`PENDING`, `CONFIRMED`, `DECLINED`, `EXPIRED`, `CANCELLED`, `REFUND_PENDING`, `REFUNDED`). `payment.confirmed` traz `late: true` quando o pagamento chega depois da expiração. `registration.cancelled` de uma inscrição paga gera estorno. O Payment não tem rota pública de escrita; no gateway só expõe `GET /payments*` (JWT) e `POST /webhooks/provider` (HMAC). O Fake Provider guarda estado em memória (1 réplica, `Recreate`).
 
 ## ADRs planejados
 
@@ -83,4 +84,4 @@ Envelope dos eventos: `{ eventId, type, version, occurredAt, traceparent, payloa
 
 ## Estado atual
 
-Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. Certificates implementado (ver `services/certificates/README.md`); o critério de presença usa `attendance.checked_in`, cujo contrato está documentado lá para o Checkin. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak. Próximo passo: os serviços de negócio (Catalog, Registration, Payment, Notification).
+Infra no minikube pronta: Traefik, identity, auth-verifier, PostgreSQL e RabbitMQ. Catalog, Registration, Payment, Fake Provider, Checkin, Certificates, Reports e Notification implementados e no minikube. O Registration chama `POST /payments` (circuit breaker) e consome `payment.confirmed/declined`; o Payment consome `registration.expired/cancelled/declined/refund_requested` (`make smoke-payment` testa só o Payment fazendo o papel do Registration; `make smoke-registration` testa a saga completa pelo checkout do Fake Provider). Certificates: ver `services/certificates/README.md`; o critério de presença usa `attendance.checked_in`. O diagrama em `docs/arquitetura.html` ainda mostra Keycloak.

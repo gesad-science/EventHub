@@ -2,14 +2,14 @@ PROFILE ?= eventhub
 NS := eventhub
 export MINIKUBE_PROFILE := $(PROFILE)
 
-.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-certificates smoke-checkin smoke-reports smoke-notification test-notification mailpit-ui test-reports test-checkin test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events test-catalog-checkin seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
+.PHONY: up build deploy smoke smoke-catalog smoke-organizer smoke-registration smoke-payment smoke-certificates smoke-checkin smoke-reports smoke-notification test-notification mailpit-ui test-reports test-checkin test-certificates test-registration test-registration-snapshots test-catalog-cqrs test-catalog-events test-catalog-checkin seed-catalog port-forward dashboard rabbitmq-ui psql db-bootstrap logs status test down destroy
 
 up:            ## cluster + Traefik + imagens + manifests
 	./scripts/up.sh
 
 build:         ## rebuilda as imagens e reinicia os deployments
 	./scripts/build-images.sh
-	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/certificates deployment/checkin deployment/reports deployment/notification
+	kubectl -n $(NS) rollout restart deployment/identity deployment/auth-verifier deployment/catalog-service deployment/registration deployment/payment deployment/fake-provider deployment/certificates deployment/checkin deployment/reports deployment/notification
 
 deploy:        ## reaplica os manifests
 	kubectl apply -k infra/k8s
@@ -17,6 +17,7 @@ deploy:        ## reaplica os manifests
 smoke:         ## teste ponta a ponta pelo gateway
 	./scripts/smoke.sh
 	$(MAKE) smoke-catalog
+	./scripts/smoke-payment.sh
 
 smoke-catalog: ## testes do catálogo, autenticação e isolamento pelo gateway
 	python3 services/catalog-service/test_gateway.py
@@ -26,6 +27,9 @@ smoke-organizer: ## testa cadastro de organizador e isolamento pelo gateway
 
 smoke-registration: ## 200/50 vagas, confirmação pelo broker, FIFO, pagamentos e cascata
 	node scripts/test-registrations.mjs
+
+smoke-payment: ## só o fluxo de pagamento (Payment + provedor simulado + RabbitMQ)
+	./scripts/smoke-payment.sh
 
 smoke-certificates: ## emissão com presença antes do término, download e validação pelo gateway
 	NAMESPACE=$(NS) bash services/certificates/test_certificates.sh
@@ -89,14 +93,16 @@ db-bootstrap:  ## recria bancos/usuários que faltarem (ao adicionar um serviço
 	kubectl -n $(NS) exec statefulset/postgres -- /docker-entrypoint-initdb.d/init-databases.sh
 
 logs:          ## logs de todas as réplicas de um serviço: make logs s=identity
-	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, checkin, certificates, reports, notification, mailpit, couchdb, traefik, postgres, rabbitmq, whoami)"; exit 1; }
+	@test -n "$(s)" || { echo "uso: make logs s=<serviço>  (identity, auth-verifier, catalog-service, registration, payment, fake-provider, checkin, certificates, reports, notification, mailpit, couchdb, traefik, postgres, rabbitmq, whoami)"; exit 1; }
 	kubectl -n $(NS) logs -f -l app=$(s) --all-containers --prefix --max-log-requests 10
 
 status:
 	kubectl -n $(NS) get pods,svc,ingressroute
 
-test:
+test:          ## unitários; os do payment com banco rodam se TEST_DATABASE_URL estiver definido
 	cd services/auth-verifier && yarn test
+	cd services/payment && uv run pytest -q
+	cd services/fake-provider && uv run pytest -q
 
 down:          ## para o cluster (mantém os dados)
 	minikube -p $(PROFILE) stop
