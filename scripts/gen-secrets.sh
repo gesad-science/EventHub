@@ -73,6 +73,12 @@ write_once identity.env <<EOT
 DEMO_USERS_PASSWORD=eventhub-demo
 EOT
 
+# Compartilhados entre o Payment e o provedor simulado: API key do provedor e segredo HMAC do webhook.
+write_once payment-provider.env <<EOT
+PROVIDER_API_KEY=$(rand)
+PROVIDER_WEBHOOK_SECRET=$(rand)
+EOT
+
 if [[ -e "$dir/jwt-private.pem" ]]; then
   echo "mantido: $dir/jwt-private.pem"
 else

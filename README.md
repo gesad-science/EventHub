@@ -6,8 +6,9 @@ Plataforma de eventos acadêmicos em microsserviços (Trabalho 2 de Arquitetura)
 
 - Docker
 - [minikube](https://minikube.sigs.k8s.io/docs/start/), `kubectl` e `helm`
-- Node 22+ e Yarn 1 (só para desenvolver os serviços fora do cluster)
+- Node 22+ e Yarn 1 (só para desenvolver os serviços TS fora do cluster; os smoke tests também usam o Node)
 - Python 3 (para os testes do catálogo)
+- [uv](https://docs.astral.sh/uv/) (para o `make test` e para desenvolver o Payment e o provedor simulado fora do cluster)
 - `openssl`
 
 O cluster usa 4 CPUs e 4 GB de RAM (`scripts/up.sh`).
@@ -16,7 +17,7 @@ O cluster usa 4 CPUs e 4 GB de RAM (`scripts/up.sh`).
 
 ```bash
 make up      # cria o cluster, gera os segredos, instala o Traefik, builda as imagens e aplica os manifests
-make smoke   # teste ponta a ponta pelo gateway
+make smoke   # teste ponta a ponta pelo gateway (auth, catálogo e fluxo de pagamento)
 ```
 
 O gateway fica em `http://$(minikube -p eventhub ip):30080`. No WSL, para acessar do Windows, use `make port-forward` e abra `http://localhost:8080`.
@@ -52,7 +53,8 @@ Outros comandos:
 | `make rabbitmq-ui` | management do RabbitMQ em http://localhost:15672 |
 | `make psql` | psql como superusuário |
 | `make db-bootstrap` | cria os bancos/usuários que faltarem (ao adicionar um serviço) |
-| `make test` | testes unitários |
+| `make smoke-payment` | só o fluxo de pagamento (Payment + provedor simulado + RabbitMQ) |
+| `make test` | testes unitários (os do payment com banco rodam se `TEST_DATABASE_URL` estiver definido) |
 | `make down` / `make destroy` | para o cluster / apaga o cluster e os dados |
 
 Para a validação de concorrência, escale Registration para três réplicas antes
@@ -71,8 +73,10 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / registration / checkin / certificates / reports / whoami (Payment ainda não implementado)
+          identity / catalog-service / registration / payment / fake-provider (checkout) / checkin / certificates / reports / whoami
           RabbitMQ ──► notification ──SMTP──► Mailpit (e-mails locais)
+
+registration ──POST /payments (interno, circuit breaker)──► payment ──API──► fake-provider ──webhook HMAC──► Traefik ──► payment
 
 PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates, reports, notification)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
@@ -86,6 +90,8 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
 | registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, FIFO, confirmação assíncrona, cobrança no Payment (HTTP com circuit breaker), cancelamento, outbox e expiração |
+| payment | Python / FastAPI + `asyncpg` + `aio-pika` | cobranças (RF07): checkout no provedor, webhook, outbox, consumo de `registration.*`; detalhes em [services/payment](services/payment/README.md) |
+| fake-provider | Python / FastAPI | provedor de pagamento simulado (sistema externo): checkout hospedado, cartões de teste e webhook assinado |
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
 | certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
 | reports | Python / FastAPI + PostgreSQL | projeção CQRS de inscrições, pagamentos, vagas e comparecimento por organização (RF11) |
@@ -165,8 +171,9 @@ Falhas:
   processo): um worker com `FOR UPDATE SKIP LOCKED` cria a cobrança e grava o
   `checkoutUrl`, que aparece em "Minhas inscrições" e no e-mail do Notification.
   Sem Payment, a reserva expira.
-- **Expiração e cancelamento:** `registration.expired` e `registration.cancelled`
-  fazem o Payment cancelar o checkout ou estornar o que já foi pago.
+- **Expiração, cancelamento e recusa:** `registration.expired`, `registration.cancelled`
+  e `registration.declined` fazem o Payment cancelar o checkout; `registration.cancelled`
+  e `registration.refund_requested` estornam o que já foi pago.
 
 Configuração: `PAYMENT_URL` (padrão `http://payment`), `PAYMENT_TIMEOUT_MS`
 (2000), `PAYMENT_BREAKER_VOLUME` (5) e `PAYMENT_BREAKER_RESET_MS` (10000).
@@ -206,7 +213,9 @@ Com o gateway acessível em `localhost:8080` (ou `GATEWAY_URL` configurada),
 organizações. O teste cria contas e um evento cancelado que permanecem no banco.
 
 Health checks pelo gateway (sem token): `GET /health/identity`, `GET /health/catalog`,
-`GET /health/checkin`, `GET /health/certificates` e `GET /health/auth-verifier`.
+`GET /health/payment`, `GET /health/checkin`, `GET /health/certificates`, `GET /health/reports`
+e `GET /health/notification` (também testam dependências, como o banco), `GET /health/auth-verifier`,
+`GET /health/registration` e `GET /health/fake-provider`.
 
 Usuários de demonstração (senha `eventhub-demo`, em `infra/k8s/secrets/identity.env`): `organizer@eventhub.local` e `staff@eventhub.local`, ambos na organização `00000000-0000-4000-8000-000000000001`.
 
@@ -218,23 +227,47 @@ curl -s $GW/auth/me -H "authorization: Bearer $TOKEN"
 curl -s $GW/whoami -H "authorization: Bearer $TOKEN"   # mostra os X-User-* injetados
 ```
 
+### Payment e provedor simulado
+
+O participante não chama o Payment: o Registration chama `POST /payments` direto no Service `payment` e devolve o `checkoutUrl`. Essa rota não existe no gateway, e a NetworkPolicy só deixa pods com `app=registration` e o Traefik chegarem no Payment. O participante paga na página do provedor simulado, em `/provider/checkout/{id}` no gateway. O resultado volta por webhook assinado (`POST /webhooks/provider`, sem JWT) e sai no RabbitMQ como `payment.confirmed`, `payment.declined` ou `payment.refunded`. O contrato completo está em [services/payment/README.md](services/payment/README.md). O `make smoke-payment` testa só o Payment (o script faz o papel do Registration); a saga completa é testada pelo `make smoke-registration`.
+
+| Cartão de teste | Resultado |
+|---|---|
+| `4242 4242 4242 4242` | aprovado |
+| `1111 1111 1111 1111` | recusado (`card_declined`) |
+| outro | erro de validação; o checkout continua aberto |
+
+Pelo gateway, com o token de quem é dono da cobrança: `GET /payments?registrationId=...` e `GET /payments/{id}`. O OpenAPI fica em `/payments/docs`. O `checkoutUrl` usa `http://localhost:8080` (`make port-forward`). Para usar o IP do minikube: `kubectl -n eventhub set env deployment/fake-provider PUBLIC_URL=http://$(minikube -p eventhub ip):30080`.
+
+Simulação de falhas (o `make deploy` volta tudo ao normal):
+
+```bash
+kubectl -n eventhub set env deployment/fake-provider PROVIDER_MODE=decline    # recusa qualquer cartão
+kubectl -n eventhub set env deployment/fake-provider PROVIDER_MODE=timeout    # aceita e nunca responde: a reserva expira
+kubectl -n eventhub set env deployment/fake-provider PROVIDER_LATENCY_MS=3000 # provedor lento: POST /payments dá 503 em ~1,5 s
+kubectl -n eventhub scale deployment/fake-provider --replicas=0               # provedor fora: POST /payments dá 503 na hora
+kubectl -n eventhub scale statefulset/rabbitmq --replicas=0                   # broker fora: pagamentos seguem, eventos ficam no outbox
+```
+
 ### Como proteger a rota de um serviço novo
 
 Na `IngressRoute` do serviço, use os middlewares `strip-identity-headers` e depois `jwt-auth` (ou `jwt-auth-organizer`, que exige `organizer` ou `staff`). O serviço lê a identidade dos headers `X-User-*` e faz a autorização fina (por exemplo, RN07: `X-Org-Id` igual ao `org_id` do evento). Para outra combinação de papéis, crie um middleware com `address: http://auth-verifier.eventhub.svc.cluster.local/verify?roles=<papel1>,<papel2>`.
 
 O `strip-identity-headers` precisa vir antes: ele apaga headers `X-User-*` mandados pelo cliente, que senão chegariam ao serviço quando o token não tem aquele claim.
 
+O CNI do minikube (kindnet) aplica NetworkPolicy. O Payment e o provedor simulado têm policies em `infra/k8s/<serviço>/networkpolicy.yaml`. Um serviço novo que precise chamar o Payment direto tem que entrar no `from` da policy `payment`.
+
 ## Estrutura
 
 ```
-services/<serviço>/   código e Dockerfile de cada serviço (projetos independentes)
+services/<serviço>/   código e Dockerfile de cada serviço (projetos independentes: Yarn, uv ou requirements.txt)
 infra/helm/           values do Traefik
 infra/k8s/            manifests (Kustomize): postgres, rabbitmq, serviços, gateway
-scripts/              up, build das imagens, geração de segredos, smoke test
+scripts/              up, build das imagens, geração de segredos, smoke tests
 docs/                 enunciado e diagrama de arquitetura
 ```
 
-Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Para banco próprio, inclua o nome em `SERVICE_DATABASES` do PostgreSQL e a chave `<NOME>_DB_PASSWORD` no gerador de segredos e no exemplo. `make up` cria o banco/usuário e preserva os segredos existentes.
+Para adicionar um serviço: crie `services/<nome>/` com Dockerfile, adicione o nome em `scripts/build-images.sh` e nos `rollout restart` do `scripts/up.sh` e do `Makefile`, crie `infra/k8s/<nome>/deployment.yaml` e a rota em `infra/k8s/gateway/routes.yaml`, e inclua o arquivo no `infra/k8s/kustomization.yaml`. Para banco próprio, inclua o nome em `SERVICE_DATABASES` do PostgreSQL e a chave `<NOME>_DB_PASSWORD` no gerador de segredos e no exemplo. `make up` cria o banco/usuário e preserva os segredos existentes.
 
 ## E-mails de notificação
 

@@ -24,7 +24,7 @@ spec:
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
             # Bancos criados pelo init-databases.sh (também por `make db-bootstrap`/up.sh
-            # em clusters existentes). Payment ainda não existe, mas o banco já fica pronto.
+            # em clusters existentes).
             - name: SERVICE_DATABASES
               value: identity catalog registration payment certificates reports notification
           envFrom:

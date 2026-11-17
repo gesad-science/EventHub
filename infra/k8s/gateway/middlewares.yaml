@@ -64,3 +64,14 @@ metadata:
 spec:
   replacePath:
     path: /health
+---
+# Webhook do provedor é público (sem JWT): limita o volume por IP.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: webhook-ratelimit
+spec:
+  rateLimit:
+    average: 20
+    period: 1s
+    burst: 40

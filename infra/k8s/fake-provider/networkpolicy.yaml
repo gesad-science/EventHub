@@ -1,0 +1,41 @@
+# O provedor simulado faz o papel de um sistema externo: só recebe do Payment (API /v1) e do
+# Traefik (checkout hospedado), e só sai para o Traefik (webhook) e para o DNS. Assim o webhook
+# precisa passar pelo gateway, como viria de fora, e o provedor não alcança nenhum outro serviço.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fake-provider
+spec:
+  podSelector:
+    matchLabels:
+      app: fake-provider
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: traefik
+        - podSelector:
+            matchLabels:
+              app: payment
+      ports:
+        - port: 8000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: traefik
+      ports:
+        - port: 8000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

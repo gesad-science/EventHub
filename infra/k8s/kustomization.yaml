@@ -10,6 +10,10 @@ resources:
   - auth-verifier/deployment.yaml
   - catalog-service/deployment.yaml
   - registration/deployment.yaml
+  - payment/deployment.yaml
+  - payment/networkpolicy.yaml
+  - fake-provider/deployment.yaml
+  - fake-provider/networkpolicy.yaml
   - certificates/deployment.yaml
   - reports/deployment.yaml
   - notification/deployment.yaml
@@ -34,3 +38,6 @@ secretGenerator:
     envs: [secrets/identity.env]
   - name: identity-jwt
     files: [private.pem=secrets/jwt-private.pem]
+  # API key e segredo do webhook compartilhados entre o Payment e o provedor simulado.
+  - name: payment-provider
+    envs: [secrets/payment-provider.env]
