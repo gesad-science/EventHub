@@ -40,6 +40,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/api/v1": process.env.EVENTHUB_GATEWAY_URL || "http://127.0.0.1:8080",
         "/auth": process.env.EVENTHUB_GATEWAY_URL || "http://127.0.0.1:8080",
+        "/payments": process.env.EVENTHUB_GATEWAY_URL || "http://127.0.0.1:8080",
       },
       watch: {
         ignored: ["**/.figma/**"],

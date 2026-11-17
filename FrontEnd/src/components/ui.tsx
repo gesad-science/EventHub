@@ -102,6 +102,8 @@ export function Card({
 
 const statusStyles: Record<string, string> = {
   confirmed: "bg-emerald-50 text-emerald-700",
+  refunded: "bg-slate-100 text-slate-600",
+  refund_pending: "bg-amber-50 text-amber-700",
   published: "bg-emerald-50 text-emerald-700",
   approved: "bg-emerald-50 text-emerald-700",
   available: "bg-emerald-50 text-emerald-700",
@@ -117,6 +119,8 @@ const statusStyles: Record<string, string> = {
 }
 const labels: Record<string, string> = {
   confirmed: "Confirmada",
+  refunded: "Reembolsado",
+  refund_pending: "Reembolso pendente",
   pending_payment: "Pagamento pendente",
   pending_catalog: "Confirmando",
   waitlisted: "Lista de espera",
