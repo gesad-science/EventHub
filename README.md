@@ -6,7 +6,8 @@ Plataforma de eventos acadêmicos em microsserviços (Trabalho 2 de Arquitetura)
 
 - Docker
 - [minikube](https://minikube.sigs.k8s.io/docs/start/), `kubectl` e `helm`
-- Node 22+ e Yarn 1 (só para desenvolver os serviços TS fora do cluster; os smoke tests também usam o Node)
+- Node 22+ (necessário para `make up`, os smoke tests e o desenvolvimento dos serviços TS fora do cluster)
+- Yarn 1 (para desenvolver os serviços TS fora do cluster)
 - Python 3 (para os testes do catálogo)
 - [uv](https://docs.astral.sh/uv/) (para o `make test` e para desenvolver o Payment e o provedor simulado fora do cluster)
 - `openssl`
