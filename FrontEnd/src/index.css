@@ -24,6 +24,17 @@
     outline-offset: 2px;
   }
 
+  .demo-scenario-select option {
+    color: #1f2937;
+    background-color: #ffffff;
+  }
+
+  .demo-scenario-select option:hover,
+  .demo-scenario-select option:focus {
+    color: #1f2937;
+    background-color: #e5e7eb;
+  }
+
   ::selection {
     background: #cfe0ff;
     color: #12346e;
