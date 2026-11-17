@@ -49,7 +49,7 @@ EOT
 
 # Com definitions importadas no boot o RabbitMQ não cria o usuário padrão, então o usuário
 # entra como definitions também (senha em hash SHA-256 com salt, formato do RabbitMQ).
-if [[ -e "$dir/rabbitmq-users.json" ]]; then
+if [[ -s "$dir/rabbitmq-users.json" ]]; then
   echo "mantido: $dir/rabbitmq-users.json"
 else
   # shellcheck disable=SC1091
