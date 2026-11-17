@@ -207,7 +207,7 @@ function DemoControls() {
         Cenário demo
       </p>
       <Select
-        className="h-9 w-full border-white/10 bg-[#19243b] text-xs text-white"
+        className="demo-scenario-select h-9 w-full border-[#d8deea] bg-white text-xs text-[#1f2937] focus-visible:border-[#276EF1] focus-visible:ring-2 focus-visible:ring-[#93c5fd]"
         defaultValue={services.demo.getScenario()}
         onChange={async (e) => {
           await services.demo.setScenario(e.target.value as DemoScenario)
