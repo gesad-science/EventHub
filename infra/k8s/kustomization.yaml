@@ -11,9 +11,9 @@ resources:
   - catalog-service/deployment.yaml
   - registration/deployment.yaml
   - payment/deployment.yaml
+  - payment/couchdb.yaml
   - payment/networkpolicy.yaml
-  - fake-provider/deployment.yaml
-  - fake-provider/networkpolicy.yaml
+  - fake-provider/service.yaml
   - certificates/deployment.yaml
   - reports/deployment.yaml
   - notification/deployment.yaml
@@ -26,6 +26,8 @@ resources:
 
 # Os arquivos em secrets/ são gerados por scripts/gen-secrets.sh e ficam fora do git.
 secretGenerator:
+  - name: payment-couchdb-credentials
+    envs: [secrets/payment-couchdb.env]
   - name: checkin-credentials
     envs: [secrets/checkin.env]
   - name: postgres-credentials

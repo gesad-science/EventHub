@@ -2,7 +2,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    database_url: str
+    couchdb_url: str = "http://payment-couchdb:5984"
+    couchdb_database: str = "payment"
+    couchdb_user: str
+    couchdb_password: str
     rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
     exchange: str = "eventhub.events"
     queue: str = "q.payment"
@@ -15,7 +18,7 @@ class Settings(BaseSettings):
     webhook_tolerance_seconds: int = 300
 
     # Para onde o provedor manda o usuário depois do checkout. Aceita {registrationId} e {paymentId}.
-    checkout_return_url: str = "http://localhost:5173/app/inscricoes"
+    checkout_return_url: str = "http://localhost:8443/app/inscricoes"
     # Prazo padrão quando o Registration não manda expiresAt (mesmo TTL da reserva, 15 min).
     payment_ttl_seconds: int = 900
     # Folga depois do expiresAt antes do Payment expirar a cobrança sozinho. O normal é o

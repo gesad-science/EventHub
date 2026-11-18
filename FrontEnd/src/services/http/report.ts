@@ -7,6 +7,7 @@ const dashboardSchema = z.object({
   overview: z.object({
     totalEvents: count, publishedEvents: count, registrations: count,
     confirmedRegistrations: count, registeredUsers: count, activityRegistrations: count,
+    activityConfirmedRegistrations: count, activityCheckins: count, certificates: count,
     occupancyRate: z.number(), capacity: count, occupiedSeats: count, reservedSeats: count,
     availableSeats: count, unlimitedEvents: count, approvedPayments: count,
     revenue: z.number(), grossRevenue: z.number(), refunds: z.number(),
@@ -18,6 +19,7 @@ const dashboardSchema = z.object({
     status: z.string(), startsAt: z.string(), endsAt: z.string(), active: z.boolean(),
     capacity: count.nullable(), occupied: count, reserved: count, available: count.nullable(),
     registrations: count, confirmedRegistrations: count, waitlisted: count, checkins: count,
+    certificates: count,
     occupancyRate: z.number(), attendanceRate: z.number(),
   })),
   payments: z.object({ confirmed: count, declined: count, refunded: count, pending: count }),

@@ -7,12 +7,12 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.db import create_pool, migrate
+from app.db import PaymentStore
 from app.main import build_app
 from app.provider import ProviderClient
 from app.service import PaymentService
 
-DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+COUCHDB_URL = os.environ.get("TEST_COUCHDB_URL")
 SECRET = "webhook-secret"
 
 
@@ -71,7 +71,10 @@ class FakeProvider:
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
-        database_url=DATABASE_URL or "postgresql://unused",
+        couchdb_url=COUCHDB_URL or "http://unused",
+        couchdb_database="test_payment_" + uuid.uuid4().hex,
+        couchdb_user=os.environ.get("TEST_COUCHDB_USER", "payment"),
+        couchdb_password=os.environ.get("TEST_COUCHDB_PASSWORD", "test-password"),
         provider_api_url="http://provider.test",
         provider_api_key="provider-key",
         provider_webhook_secret=SECRET,
@@ -80,14 +83,17 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-async def pool():
-    if not DATABASE_URL:
-        pytest.skip("defina TEST_DATABASE_URL para rodar os testes com banco")
-    pool = await create_pool(DATABASE_URL)
-    await migrate(pool)
-    await pool.execute("TRUNCATE payments, outbox, processed_events")
-    yield pool
-    await pool.close()
+async def store(settings):
+    if not COUCHDB_URL:
+        pytest.skip("defina TEST_COUCHDB_URL para rodar os testes com banco CouchDB isolado")
+    store = PaymentStore(settings.couchdb_url, settings.couchdb_database,
+                         settings.couchdb_user, settings.couchdb_password)
+    await store.initialize()
+    try:
+        yield store
+    finally:
+        await store.request("DELETE", store.path)
+        await store.close()
 
 
 @pytest.fixture
@@ -96,17 +102,17 @@ def provider() -> FakeProvider:
 
 
 @pytest.fixture
-async def service(pool, provider, settings):
+async def service(store, provider, settings):
     client = ProviderClient(settings.provider_api_url, settings.provider_api_key, 1.0,
                             transport=httpx.MockTransport(provider.handler))
-    yield PaymentService(pool, client, settings)
+    yield PaymentService(store, client, settings)
     await client.aclose()
 
 
 @pytest.fixture
-async def client(service, pool, settings):
+async def client(service, store, settings):
     app = build_app(settings)
-    app.state.service, app.state.pool = service, pool
+    app.state.service, app.state.store = service, store
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://payment") as http:
         yield http
 

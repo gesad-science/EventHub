@@ -6,7 +6,7 @@ from fastapi import FastAPI
 
 from .broker import Broker
 from .config import Settings
-from .db import create_pool, migrate
+from .db import PaymentStore
 from .outbox import run_relay
 from .problem import register_problem_handlers
 from .provider import ProviderClient
@@ -60,11 +60,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logging.getLogger("uvicorn.access").addFilter(_SkipHealthLogs())
     # Falhas de conexão já aparecem como warning do app.broker e do aio_pika (reconnecting).
     logging.getLogger("aiormq.connection").setLevel(logging.CRITICAL)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        pool = await create_pool(settings.database_url)
-        await migrate(pool)
+        store = PaymentStore(settings.couchdb_url, settings.couchdb_database,
+                             settings.couchdb_user, settings.couchdb_password)
+        await store.initialize()
         provider = ProviderClient(settings.provider_api_url, settings.provider_api_key, settings.provider_timeout_seconds)
         outbox_wake, worker_wake = asyncio.Event(), asyncio.Event()
 
@@ -72,14 +74,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outbox_wake.set()
             worker_wake.set()
 
-        service = PaymentService(pool, provider, settings, on_change=on_change)
+        service = PaymentService(store, provider, settings, on_change=on_change)
         broker = Broker(settings.rabbitmq_url, settings.exchange, settings.queue, service.handle_registration_event)
-        app.state.pool, app.state.service, app.state.broker = pool, service, broker
+        app.state.store, app.state.service, app.state.broker = store, service, broker
 
         tasks = [
             asyncio.create_task(broker.run(), name="broker"),
             asyncio.create_task(
-                run_relay(pool, broker.publish, lambda: broker.ready, outbox_wake, settings.outbox_poll_seconds),
+                run_relay(store, broker.publish, lambda: broker.ready, outbox_wake, settings.outbox_poll_seconds),
                 name="outbox-relay",
             ),
             asyncio.create_task(run_worker(service, worker_wake, settings.worker_poll_seconds), name="provider-sync"),
@@ -92,6 +94,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.gather(*tasks, return_exceptions=True)
             await broker.close()
             await provider.aclose()
-            await pool.close()
+            await store.close()
 
     return build_app(settings, lifespan)

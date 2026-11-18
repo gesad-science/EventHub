@@ -30,7 +30,7 @@ import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { services } from "@/app/config/services"
 import { CertificateButton } from "@/components/certificate-button"
-import type { Event, ReportDashboard } from "@/types/domain"
+import type { CheckinRecord, Event, ReportDashboard } from "@/types/domain"
 import {
   Badge,
   Button,
@@ -100,8 +100,8 @@ export function OrganizerDashboard() {
         [
           TicketCheck,
           metrics.registrations,
-          "Inscrições",
-          `${metrics.confirmedRegistrations} confirmadas`,
+          "Inscrições em eventos",
+          `${metrics.activityRegistrations} em atividades`,
           "bg-violet-50 text-violet-600",
         ],
         [
@@ -116,6 +116,34 @@ export function OrganizerDashboard() {
           money(metrics.revenue),
           "Receita líquida",
           `${metrics.approvedPayments} pagamentos confirmados`,
+          "bg-amber-50 text-amber-600",
+        ],
+        [
+          TicketCheck,
+          metrics.confirmedRegistrations,
+          "Inscrições confirmadas em eventos",
+          `${metrics.activityConfirmedRegistrations} em atividades`,
+          "bg-violet-50 text-violet-600",
+        ],
+        [
+          UserCheck,
+          metrics.checkins,
+          "Presenças em eventos",
+          `${metrics.activityCheckins} em atividades`,
+          "bg-emerald-50 text-emerald-600",
+        ],
+        [
+          UserCheck,
+          metrics.certificates,
+          "Certificados emitidos",
+          "Eventos e atividades; exclui removidos",
+          "bg-blue-50 text-blue-600",
+        ],
+        [
+          CircleDollarSign,
+          metrics.approvedPayments,
+          "Pagamentos aprovados",
+          `Receita bruta: ${money(metrics.grossRevenue)}`,
           "bg-amber-50 text-amber-600",
         ],
       ] as const
@@ -765,9 +793,39 @@ export function ManageActivitiesPage() {
 
 function RegistrationTable() {
   const { eventId } = useParams()
+  const cache = useQueryClient()
   const query = useQuery({
     queryKey: ["registrations", "all"],
-    queryFn: services.registration.listAll,
+    queryFn: async () => {
+      const registrations = await services.registration.listAll()
+      const eventIds = [...new Set(registrations.map(item => item.eventId))]
+      const targetIds = [...new Set(registrations.map(item => item.activityId ?? item.eventId))]
+      const [events, activities] = await Promise.all([
+        cache.fetchQuery({
+          queryKey: ["managed-events"], queryFn: services.catalog.listManagedEvents, staleTime: 30000,
+        }),
+        Promise.all(eventIds.filter(id => registrations.some(item => item.eventId === id && item.kind === "activity"))
+          .map(id => cache.fetchQuery({
+            queryKey: ["managed-activities", id], queryFn: () => services.catalog.listManagedActivities(id), staleTime: 30000,
+          }))),
+      ])
+      const rosters: CheckinRecord[] = []
+      for (let offset = 0; offset < targetIds.length; offset += 4) {
+        const batch = await Promise.all(targetIds.slice(offset, offset + 4).map(id => cache.fetchQuery({
+          queryKey: ["checkins", id], queryFn: () => services.checkin.list(id), staleTime: 30000,
+        })))
+        rosters.push(...batch.flat())
+      }
+      const eventNames = new Map(events.map(item => [item.id, item.name]))
+      const activityNames = new Map(activities.flat().map(item => [item.id, item.name]))
+      const participantNames = new Map(rosters.map(item => [item.participantId, item.participantName]))
+      return registrations.map(item => ({
+        ...item,
+        participantName: participantNames.get(item.participantId) || "Nome aguardando sincronização",
+        eventName: eventNames.get(item.eventId) || "Evento aguardando sincronização",
+        activityName: item.activityId ? activityNames.get(item.activityId) || "Atividade aguardando sincronização" : null,
+      }))
+    },
     refetchInterval: 3000,
   })
   const [search, setSearch] = useState("")
@@ -783,7 +841,7 @@ function RegistrationTable() {
             className="mb-5 max-w-md"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por inscrição…"
+            placeholder="Buscar por participante, evento ou atividade…"
           />
           <Card className="overflow-auto">
             <table className="w-full min-w-[780px] text-left text-sm">
@@ -799,7 +857,9 @@ function RegistrationTable() {
               </thead>
               <tbody>
                 {query.data
-                  ?.filter((item) => item.id.includes(search) && (!eventId || item.eventId === eventId))
+                  ?.filter((item) => (!eventId || item.eventId === eventId) &&
+                    `${item.id} ${item.participantName} ${item.eventName} ${item.activityName ?? ""}`
+                      .toLocaleLowerCase().includes(search.toLocaleLowerCase()))
                   .map((registration) => (
                     <tr
                       key={registration.id}
@@ -809,9 +869,18 @@ function RegistrationTable() {
                         {registration.id}
                       </td>
                       <td>
-                        {registration.participantId}
+                        {registration.participantName}
                       </td>
-                      <td className="font-medium">{registration.kind === "event" ? `Evento ${registration.eventId}` : `Atividade ${registration.activityId}`}</td>
+                      <td className="py-3 font-medium">
+                        {registration.kind === "activity" && (
+                          <Link to={`/atividades/${registration.activityId}`} className="block text-[#276EF1] hover:underline">
+                            {registration.activityName}
+                          </Link>
+                        )}
+                        <Link to={`/eventos/${registration.eventId}`} className="block text-[#276EF1] hover:underline">
+                          {registration.eventName}
+                        </Link>
+                      </td>
                       <td>
                         <Badge status={registration.status} />
                       </td>
@@ -871,18 +940,21 @@ export function PaymentsPage() {
   const query = useQuery({
     queryKey: ["payments", "all"],
     queryFn: services.payment.listAll,
+    refetchInterval: 5000,
   })
   return (
     <>
       <PageHeader
-        eyebrow="Financeiro demonstrativo"
+        eyebrow="Financeiro"
         title="Pagamentos"
-        description="Transações fictícias vinculadas às reservas de atividades pagas."
+        description="Cobranças do Payment para eventos e atividades da sua organização. Atualização a cada 5 segundos."
       />
       {query.isLoading ? (
         <LoadingState />
       ) : query.error ? (
         <ErrorState error={query.error} />
+      ) : !query.data?.length ? (
+        <EmptyState title="Nenhum pagamento encontrado" description="As cobranças de inscrições pagas aparecerão aqui." />
       ) : (
         <Card className="overflow-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
@@ -900,7 +972,9 @@ export function PaymentsPage() {
                 <tr key={payment.id} className="border-t border-[#edf0f4]">
                   <td className="px-6 py-4 font-mono text-xs">{payment.id}</td>
                   <td>{payment.registrationId}</td>
-                  <td className="font-semibold">{money(payment.amount)}</td>
+                  <td className="font-semibold">{new Intl.NumberFormat("pt-BR", {
+                    style: "currency", currency: payment.currency ?? "BRL",
+                  }).format(payment.amount)}</td>
                   <td>
                     <Badge status={payment.status} />
                   </td>
@@ -1090,13 +1164,21 @@ export function ReportsPage() {
       <PageHeader
         eyebrow="Análises"
         title="Relatórios"
-        description="Inscrições, pagamentos, vagas e comparecimento reais. Atualização a cada 5 segundos."
+        description="Inscrições, confirmações, presenças, certificados e pagamentos reais. Atualização a cada 5 segundos."
       />
       <ReportSyncNotice data={data} />
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         {[
           ["Receita líquida", money(data.overview.revenue)],
+          ["Receita bruta", money(data.overview.grossRevenue)],
           ["Reembolsos confirmados", money(data.overview.refunds)],
+          ["Inscrições em eventos", data.overview.registrations],
+          ["Inscrições confirmadas em eventos", data.overview.confirmedRegistrations],
+          ["Inscrições em atividades", data.overview.activityRegistrations],
+          ["Inscrições confirmadas em atividades", data.overview.activityConfirmedRegistrations],
+          ["Presenças em atividades", data.overview.activityCheckins],
+          ["Certificados emitidos", data.overview.certificates],
+          ["Pagamentos aprovados", data.overview.approvedPayments],
           ["Comparecimento em eventos", `${data.overview.checkins} / ${data.overview.confirmedRegistrations} (${data.overview.attendanceRate}%)`],
         ].map(([label, value]) => <Card key={label} className="p-5">
           <p className="text-xs text-[#748096]">{label}</p><strong className="mt-2 block text-xl">{value}</strong>
@@ -1192,6 +1274,7 @@ export function ReportsPage() {
                   {target.checkins} presenças / {target.confirmedRegistrations} inscrições confirmadas · {target.waitlisted} na espera
                   {!target.active && " · Inativo"}
                 </p>
+                <p className="mt-1 text-xs text-[#748096]">{target.certificates} certificados emitidos</p>
               </div>
             ))}
           </div>

@@ -19,6 +19,10 @@ export function TargetCheckinPage() {
   })
   const rows = query.data?.filter(item =>
     `${item.participantName} ${item.participantEmail}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+    .sort((left, right) =>
+      left.participantName.localeCompare(right.participantName, "pt-BR", { sensitivity: "base" }) ||
+      left.participantEmail.localeCompare(right.participantEmail, "pt-BR") ||
+      left.registrationId.localeCompare(right.registrationId))
   return (
     <>
       <PageHeader eyebrow="Participantes inscritos" title="Inscritos e check-in"

@@ -23,6 +23,7 @@ const data = {
   overview: {
     totalEvents: 1, publishedEvents: 1, registrations: 3, confirmedRegistrations: 2,
     registeredUsers: 2, activityRegistrations: 1, occupancyRate: 40, capacity: 5,
+    activityConfirmedRegistrations: 1, activityCheckins: 1, certificates: 2,
     occupiedSeats: 2, reservedSeats: 1, availableSeats: 2, unlimitedEvents: 0,
     approvedPayments: 1, revenue: 25.5, grossRevenue: 25.5, refunds: 0, checkins: 1, attendanceRate: 50,
   },
@@ -32,6 +33,7 @@ const data = {
     startsAt: "2026-11-13T10:00:00Z", endsAt: "2026-11-14T10:00:00Z", active: true,
     capacity: 5, occupied: 2, reserved: 1, available: 2, registrations: 3,
     confirmedRegistrations: 2, waitlisted: 0, checkins: 1, occupancyRate: 40, attendanceRate: 50,
+    certificates: 1,
   }],
   payments: { confirmed: 1, pending: 0, declined: 0, refunded: 0 },
   generatedAt: "2026-11-13T10:00:00Z", lastProjectedAt: "2026-11-13T10:00:00Z",
@@ -62,6 +64,9 @@ describe("Reports real", () => {
     expect(screen.getByText("40%")).toBeTruthy()
     expect(screen.queryByText("Receita simulada")).toBeNull()
     expect(screen.getByText("1 pagamentos confirmados")).toBeTruthy()
+    expect(screen.getByText("Certificados emitidos").previousElementSibling?.textContent).toBe("2")
+    expect(screen.getByText("Presenças em eventos").previousElementSibling?.textContent).toBe("1")
+    expect(screen.getByText("Inscrições confirmadas em eventos").previousElementSibling?.textContent).toBe("2")
   })
 
   it("relatórios mostram vagas, presença, pagamentos reais e aviso de desconexão", async () => {
@@ -73,6 +78,11 @@ describe("Reports real", () => {
     expect(screen.getByRole("alert").textContent).toContain("broker indisponível")
     expect(screen.queryByText("Arquiteturas distribuídas")).toBeNull()
     expect(screen.queryByText("62%")).toBeNull()
+    expect(screen.getByText("Certificados emitidos").nextElementSibling?.textContent).toBe("2")
+    expect(screen.getByText("Inscrições em eventos").nextElementSibling?.textContent).toBe("3")
+    expect(screen.getByText("Inscrições confirmadas em atividades").nextElementSibling?.textContent).toBe("1")
+    expect(screen.getByText("Presenças em atividades").nextElementSibling?.textContent).toBe("1")
+    expect(screen.getByText("1 certificados emitidos")).toBeTruthy()
   })
 
   it("mostra erro da API explicitamente", async () => {
@@ -81,14 +91,27 @@ describe("Reports real", () => {
     await screen.findByText("Relatórios indisponíveis.")
   })
 
-  it("atualiza a consulta a cada cinco segundos", async () => {
+  it.each(["dashboard", "reports"] as const)("atualiza os indicadores de %s a cada cinco segundos", async (page) => {
     vi.useFakeTimers()
-    dashboard.mockResolvedValueOnce(data).mockResolvedValue({ ...data, overview: { ...data.overview, occupancyRate: 60 } })
-    show("dashboard")
+    dashboard.mockResolvedValueOnce(data).mockResolvedValue({ ...data, overview: {
+      ...data.overview, occupancyRate: 60, certificates: 7, registrations: 8, confirmedRegistrations: 6,
+      checkins: 4, approvedPayments: 3, revenue: 75.5,
+    } })
+    show(page)
     await act(async () => { await vi.advanceTimersByTimeAsync(50) })
-    expect(screen.getByText("40%")).toBeTruthy()
+    const metric = (label: string) => {
+      const element = screen.getByText(label)
+      return (page === "dashboard" ? element.previousElementSibling : element.nextElementSibling)?.textContent
+    }
+    expect(metric("Certificados emitidos")).toBe("2")
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(dashboard).toHaveBeenCalledTimes(2)
-    expect(screen.getByText("60%")).toBeTruthy()
+    expect(metric("Certificados emitidos")).toBe("7")
+    expect(metric("Inscrições em eventos")).toBe("8")
+    expect(metric("Inscrições confirmadas em eventos")).toBe("6")
+    expect(metric("Pagamentos aprovados")).toBe("3")
+    expect(metric("Receita líquida")).toMatch(/75,50/)
+    if (page === "dashboard") expect(metric("Presenças em eventos")).toBe("4")
+    else expect(metric("Comparecimento em eventos")).toContain("4 / 6")
   })
 })

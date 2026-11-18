@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "EventHub: E2E circuit breaker (interrompe Payment)",
+      "type": "shell",
+      "command": "npm run test:e2e:breaker:headed",
+      "options": {
+        "cwd": "${workspaceFolder}/FrontEnd",
+        "env": { "EVENTHUB_E2E_ALLOW_DISRUPTION": "1" }
+      },
+      "problemMatcher": [],
+      "group": "test",
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    }
+  ]
+}

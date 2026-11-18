@@ -11,7 +11,6 @@ async def health():
 @router.get("/health/ready")
 async def ready(request: Request):
     """Só depende do banco: com o RabbitMQ fora, as cobranças continuam e os eventos ficam no outbox."""
-    async with request.app.state.pool.acquire() as conn:
-        await conn.fetchval("SELECT 1")
+    await request.app.state.store.ready()
     broker = getattr(request.app.state, "broker", None)
     return {"status": "ok", "broker": "connected" if broker and broker.ready else "disconnected"}

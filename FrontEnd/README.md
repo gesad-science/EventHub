@@ -32,6 +32,10 @@ npm run dev
 
 Acesse <http://localhost:8443>. Para gerir eventos, entre com
 `organizer@eventhub.local` e senha `eventhub-demo` (credenciais de demonstração).
+O botão de retorno do checkout usa `http://localhost:8443/app/inscricoes`.
+Se alterar a porta ou o endereço do frontend, ajuste `CHECKOUT_RETURN_URL` no
+Payment antes de criar novas cobranças; checkouts existentes mantêm o retorno
+definido na criação.
 No cadastro público, escolha participante ou organizador. Para organizadores,
 informe o nome de uma **nova** organização: a conta poderá gerenciar apenas
 os eventos dessa organização. Esse fluxo não adiciona membros a organizações
@@ -51,6 +55,9 @@ existentes e não exige aprovação; é uma decisão do protótipo.
 
 ## Inscrições e vagas
 
+- Em **Inscrições**, o organizador vê nomes dos participantes, eventos e atividades.
+  Os títulos abrem os detalhes; a busca aceita nomes e o código da inscrição.
+  Perfis ainda não projetados pelo Check-in aparecem como aguardando sincronização.
 - O participante pode se inscrever diretamente no evento, sem atividades.
 - Em **Minhas inscrições**, clique no nome do evento para abrir sua página e
   consultar as atividades da programação.
@@ -74,11 +81,22 @@ existentes e não exige aprovação; é uma decisão do protótipo.
   ocupação e reservas pendentes.
 - A projeção de vagas no Catalog é eventualmente consistente; a decisão final
   pertence ao Registration. As telas consultam novamente os dados periodicamente.
+- A lista de check-in mantém ordem alfabética por nome, com e-mail e código da
+  inscrição como desempate, inclusive nas atualizações automáticas de presença.
+- Dashboard e Relatórios consultam o Reports a cada 5 segundos: inscrições,
+  confirmações e presenças (eventos separados das atividades), certificados não
+  removidos, pagamentos aprovados e receitas bruta/líquida com reembolsos.
+  Os valores financeiros vêm do Payment, nunca de uma estimativa pelo preço.
 - Na edição, vagas são salvas no Registration antes dos demais dados no Catalog.
   Uma falha parcial é informada explicitamente; não há transação entre serviços.
 
-O Vite encaminha `/auth` e `/api/v1` para `http://127.0.0.1:8080`. Para outro
+O Vite encaminha `/auth`, `/api/v1` e `/payments` para `http://127.0.0.1:8080`. Para outro
 gateway, inicie o Vite com `EVENTHUB_GATEWAY_URL=http://host:porta npm run dev`.
+Na área do organizador, **Pagamentos** consulta todas as páginas de `GET /payments`,
+limitadas pelo backend ao usuário/organização. A lista usa valores reais em centavos
+(formatados na moeda da cobrança), todos os estados de pagamento e estorno e
+atualização a cada 5 segundos, sem dados simulados. A persistência é o CouchDB
+exclusivo do Payment; o frontend nunca acessa o banco diretamente.
 O token fica no `sessionStorage` da aba; sair remove o token. Em produção é
 necessário servir o build e configurar um proxy reverso equivalente. Definir
 `VITE_API_BASE_URL` para outra origem exige também CORS no gateway.
@@ -140,6 +158,72 @@ disponível no Identity atual. Dados de inscrições simuladas antigas no
 localStorage não são migrados e não são mais utilizados.
 
 ## Verificação
+
+### E2E do circuit breaker no VS Code
+
+O teste em `e2e/circuit-breaker.e2e.ts` usa Chromium/Playwright e os serviços reais,
+sem interceptar respostas do navegador. **Interrompe pagamentos temporariamente**:
+reduz Payment a zero réplicas e usa uma réplica do Registration com reset de 60 s,
+mantendo o volume mínimo de cinco chamadas. Não execute junto com outros smokes,
+deploys ou uso normal do cluster.
+
+Pré-requisitos: cluster `eventhub` ativo, Fake Provider externo no modo `card`,
+gateway em `localhost:8080` (`make port-forward`) e frontend em `localhost:8443`.
+Instale uma vez, neste diretório:
+
+```bash
+npm install
+npx playwright install chromium
+```
+
+No VS Code, abra a pasta raiz do repositório, pressione **Ctrl+Shift+P →
+Tasks: Run Task** e escolha **EventHub: E2E circuit breaker (interrompe Payment)**.
+A tarefa autoriza explicitamente a interrupção e abre o navegador visível.
+Também é possível executar no terminal integrado:
+
+```bash
+EVENTHUB_E2E_ALLOW_DISRUPTION=1 npm run test:e2e:breaker:headed
+# Sem janela, para automação:
+EVENTHUB_E2E_ALLOW_DISRUPTION=1 npm run test:e2e:breaker
+```
+
+A extensão recomendada **Playwright Test for VSCode** (`ms-playwright.playwright`)
+descobre o teste na aba **Testing** usando `playwright.config.ts`. Para executá-lo
+por essa aba, configure `playwright.env` com
+`{"EVENTHUB_E2E_ALLOW_DISRUPTION":"1"}` nas configurações locais do VS Code.
+Sem autorização, o teste é marcado como ignorado, sem alterar o cluster.
+
+Etapas verificadas:
+
+1. Cria participante e evento pago exclusivos; faz login pela interface.
+2. Para Payment e tenta cinco inscrições pela UI: cada resposta é 503, cada
+   inscrição termina `declined` e o PostgreSQL confirma zero reservas retidas.
+3. Restaura Payment enquanto o circuito ainda está aberto; nova tentativa falha
+   sem chamar Payment (comprovação pelo log `Breaker is open`), sem criar cobrança.
+4. Observa `half_open` no health do Registration; a próxima inscrição recebe
+   checkout real, fecha o circuito e reserva a única vaga.
+5. Paga com `4242` no navegador; verifica cobrança `CONFIRMED`, inscrição confirmada
+   via webhook/RabbitMQ e ocupação da vaga sem reserva pendente.
+
+O teste cancela seu evento e restaura réplicas e variáveis originais em `finally`,
+inclusive quando uma asserção falha. A conta e o evento cancelado permanecem para
+auditoria. Resultados ficam em `test-results/` e `playwright-report/` (ignorados pelo
+git); abra o relatório com `npx playwright show-report`. Traces de rede e vídeos
+ficam desativados para não gravar JWTs; falhas geram screenshot.
+
+Se o processo for encerrado à força, `finally` pode não executar. Antes de tentar
+novamente, consulte `test-results/**/cluster-recovery.json`: ele preserva o
+contexto, as réplicas originais e apenas as duas variáveis alteradas. Restaure-as
+com `kubectl --context <context> -n eventhub scale deployment/payment --replicas=<paymentReplicas>`
+e um patch estratégico no deployment Registration com `registrationReplicas`,
+`container` e `env` desse arquivo; aguarde ambos os rollouts. Não execute outro
+teste antes de restaurar, pois ele capturaria a configuração interrompida.
+
+Para outros endereços, use `E2E_BASE_URL`, `E2E_GATEWAY_URL` e
+`E2E_KUBE_CONTEXT`. O retorno do checkout configurado no Payment deve apontar para
+o mesmo frontend. O teste não inicia servidores nem altera o provedor.
+
+### Testes e build do frontend
 
 ```bash
 npx tsc --noEmit

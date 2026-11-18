@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Header
 
 from .problem import Problem
+from .db import PaymentRecord
 
 ORG_ROLES = frozenset({"organizer", "staff"})
 
@@ -21,11 +22,11 @@ class Caller:
     def is_org_member(self) -> bool:
         return self.org_id is not None and bool(self.roles & ORG_ROLES)
 
-    def can_see(self, row) -> bool:
+    def can_see(self, row: PaymentRecord) -> bool:
         """RN07: o participante vê as próprias cobranças; organizer/staff, as da sua organização."""
-        if row["user_id"] == self.user_id:
+        if row.user_id == self.user_id:
             return True
-        return self.is_org_member and row["org_id"] == self.org_id
+        return self.is_org_member and row.org_id == self.org_id
 
 
 def _uuid_or_none(value: str | None) -> uuid.UUID | None:

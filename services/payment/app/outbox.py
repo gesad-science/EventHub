@@ -1,66 +1,63 @@
-"""Relay do Transactional Outbox: lê eventos não publicados e manda para o exchange do RabbitMQ."""
-
+"""Outbox embutido na cobranca; leases CAS e entrega at-least-once com publisher confirms."""
 import asyncio
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 
-import asyncpg
+from .db import PaymentDocument, PaymentStore
 
 log = logging.getLogger(__name__)
-
 Publish = Callable[[str, dict], Awaitable[None]]
 
 
-async def relay_once(pool: asyncpg.Pool, publish: Publish, *, batch: int = 50) -> int:
-    """Publica um lote. FOR UPDATE SKIP LOCKED deixa várias réplicas rodarem o relay sem publicar o
-    mesmo evento ao mesmo tempo. Entrega é at-least-once: quem consome deduplica pelo eventId."""
-    published: list = []
-    error: Exception | None = None
-    async with pool.acquire() as conn, conn.transaction():
-        rows = await conn.fetch(
-            """SELECT id, type, envelope FROM outbox WHERE published_at IS NULL
-               ORDER BY occurred_at LIMIT $1 FOR UPDATE SKIP LOCKED""",
-            batch,
-        )
-        for row in rows:
-            try:
-                await publish(row["type"], row["envelope"])
-            except Exception as err:  # broker caiu no meio do lote: marca o que já foi e tenta o resto depois
-                error = err
-                break
-            published.append(row["id"])
-        if published:
-            await conn.execute("UPDATE outbox SET published_at = now() WHERE id = ANY($1::uuid[])", published)
-    if error:
-        raise error
-    return len(published)
+async def relay_once(store: PaymentStore, publish: Publish, *, batch: int = 50) -> int:
+    candidates = await store.view("outbox", limit=batch)
+    count = 0
+    for candidate in candidates:
+        token = uuid.uuid4().hex
+
+        def claim(document: PaymentDocument) -> list[dict]:
+            now = datetime.now(UTC)
+            if not document.outbox or (document.relay_until and document.relay_until > now):
+                return []
+            document.relay_until = now + timedelta(seconds=30)
+            document.relay_token = token
+            return document.outbox[:batch]
+
+        events = await store.mutate(candidate.doc_id, claim)
+        if not events:
+            continue
+        published: set[str] = set()
+        try:
+            for event in events:
+                await publish(event["type"], event)
+                published.add(event["eventId"])
+                count += 1
+        finally:
+            def acknowledge(document: PaymentDocument) -> None:
+                if document.relay_token == token:
+                    document.outbox = [event for event in document.outbox if event["eventId"] not in published]
+                    document.relay_token, document.relay_until = None, None
+
+            await store.mutate(candidate.doc_id, acknowledge)
+    return count
 
 
-async def run_relay(
-    pool: asyncpg.Pool,
-    publish: Publish,
-    is_ready: Callable[[], bool],
-    wake: asyncio.Event,
-    poll_seconds: float,
-    *,
-    batch: int = 50,
-) -> None:
+async def run_relay(store: PaymentStore, publish: Publish, is_ready: Callable[[], bool],
+                    wake: asyncio.Event, poll_seconds: float, *, batch: int = 50) -> None:
     failures = 0
     while True:
-        count = 0
-        wait = poll_seconds
+        count, wait = 0, poll_seconds
         if is_ready():
             try:
-                count = await relay_once(pool, publish, batch=batch)
+                count = await relay_once(store, publish, batch=batch)
                 failures = 0
-                if count:
-                    log.debug("outbox: %d evento(s) publicado(s)", count)
-            except Exception as err:
+            except Exception:
                 failures += 1
-                wait = min(poll_seconds * 2**failures, 15)
-                log.warning("outbox: falha ao publicar (%s: %s); nova tentativa em %.0fs",
-                            err.__class__.__name__, err, wait)
-        if count == batch:
+                wait = min(poll_seconds * 2 ** min(failures, 10), 15)
+                log.exception("outbox: falha ao publicar; nova tentativa em %.0fs", wait)
+        if count >= batch:
             continue
         try:
             await asyncio.wait_for(wake.wait(), timeout=wait)
