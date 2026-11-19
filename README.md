@@ -17,8 +17,11 @@ O cluster usa 4 CPUs e 4 GB de RAM (`scripts/up.sh`).
 ## Subir tudo
 
 ```bash
-make up      # cria o cluster, gera os segredos, instala o Traefik, builda as imagens e aplica os manifests
-make smoke   # teste ponta a ponta pelo gateway (auth, catálogo e fluxo de pagamento)
+make up       # cria o cluster, gera os segredos, instala o Traefik, builda imagens e aplica manifests
+# em outro terminal, mantenha o provedor externo rodando:
+make fake-provider
+# no terminal original:
+make smoke    # teste ponta a ponta pelo gateway (auth, catálogo e fluxo de pagamento)
 ```
 
 O gateway fica em `http://$(minikube -p eventhub ip):30080`. No WSL, para acessar do Windows, use `make port-forward` e abra `http://localhost:8080`.
@@ -37,6 +40,7 @@ Outros comandos:
 | `make seed-catalog` | cria eventos publicados de demonstração pelo gateway |
 | `make smoke-registration` | valida 200 requisições para 50 vagas, confirmação assíncrona, FIFO, cascata, expiração e o fluxo pago com o Payment real (aprovação, recusa, estorno e Payment fora do ar) |
 | `make test-registration` | testes unitários do protocolo de confirmação, pagamentos, circuit breaker e fila |
+| `make test-circuit-breaker` | demonstra o ciclo fechado → aberto → meio aberto → fechado com HTTP local e compensação da reserva |
 | `make smoke-checkin` | presença real em evento e atividade, três réplicas, duplicatas, recusas, recuperação e certificado RF10 |
 | `make test-catalog-checkin` | regras de período exato, cancelamento e correlação do check-in |
 | `make test-checkin` | testes Go com race detector e vet em container, sem Go no host |
@@ -54,15 +58,26 @@ Outros comandos:
 | `make rabbitmq-ui` | management do RabbitMQ em http://localhost:15672 |
 | `make psql` | psql como superusuário |
 | `make db-bootstrap` | cria os bancos/usuários que faltarem (ao adicionar um serviço) |
-| `make smoke-payment` | só o fluxo de pagamento (Payment + provedor simulado + RabbitMQ) |
-| `make test` | testes unitários (os do payment com banco rodam se `TEST_DATABASE_URL` estiver definido) |
+| `make smoke-payment` | Payment, inscrição paga/gratuita e resultados aprovado/recusado via Fake Provider externo |
+| `make fake-provider` | inicia o Fake Provider fora do cluster, acessível pelo Payment e pelo gateway |
+| `make test` | testes unitários (os do Payment com banco rodam se `TEST_COUCHDB_URL` estiver definido) |
+| `make test-payment` | concorrência, webhooks, outbox, migração e saga em bancos CouchDB temporários |
+| `make migrate-payment-couchdb` | migra o histórico PostgreSQL do Payment, pausando Payment/Registration e preservando a origem |
 | `make down` / `make destroy` | para o cluster / apaga o cluster e os dados |
+
+Para o **E2E com navegador e serviços reais**, use no VS Code a tarefa
+**EventHub: E2E circuit breaker (interrompe Payment)**. Ela pausa Payment,
+verifica falhas e liberação das vagas pela UI, restaura o serviço e conclui
+um pagamento pelo Fake Provider. Pré-requisitos, autorização e recuperação estão
+no [guia Playwright do frontend](FrontEnd/README.md#e2e-do-circuit-breaker-no-vs-code).
 
 Para a validação de concorrência, escale Registration para três réplicas antes
 de `make smoke-registration`. Esse teste também pausa temporariamente o Catalog
 e o Payment e restaura as réplicas para verificar a recuperação; não o execute
-enquanto outras pessoas estiverem usando o ambiente. Os cenários pagos exigem o
-Payment e o Fake Provider no cluster; sem `GET /health/payment`, eles são pulados.
+enquanto outras pessoas estiverem usando o ambiente. Os cenários pagos exigem
+Payment implantado e `make fake-provider` em execução fora do cluster.
+`make smoke-registration` falha explicitamente se Payment estiver indisponível,
+em vez de pular os testes pagos.
 Contas e eventos cancelados de teste permanecem no banco; a fila observadora é
 exclusiva e removida ao final.
 
@@ -74,14 +89,15 @@ Os segredos ficam em `infra/k8s/secrets/` (gerados por `scripts/gen-secrets.sh`,
 cliente ──► Traefik (NodePort 30080)
               │  strip-identity-headers ─► jwt-auth (ForwardAuth) ──► auth-verifier ──JWKS──► identity
               ▼
-          identity / catalog-service / registration / payment / fake-provider (checkout) / checkin / certificates / reports / whoami
+          identity / catalog-service / registration / payment / checkin / certificates / reports / whoami
+          fake-provider (processo externo no host, acessado por ExternalName)
           RabbitMQ ──► notification ──SMTP──► Mailpit (e-mails locais)
 
-registration ──POST /payments (interno, circuit breaker)──► payment ──API──► fake-provider ──webhook HMAC──► Traefik ──► payment
+registration ──POST /payments (interno, circuit breaker)──► payment ──API──► fake-provider (host) ──webhook HMAC──► Traefik ──► payment
 
-PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, payment, certificates, reports, notification)
+PostgreSQL: um banco e um usuário por serviço (identity, catalog, registration, certificates, reports, notification)
 RabbitMQ:   exchange topic eventhub.events + DLX eventhub.dlx, uma fila quorum por serviço com DLQ
-CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem porta externa
+CouchDB:    duas instâncias exclusivas: Checkin (presenças) e Payment (cobranças), sem porta externa
 ```
 
 | Componente | Tecnologia | Papel |
@@ -91,7 +107,7 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | auth-verifier | TS / Fastify + `jose` | ForwardAuth: valida o JWT e devolve `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Org-Id` |
 | catalog-service | Python / FastAPI + SQLAlchemy | eventos, atividades e consulta pública |
 | registration | TS / NestJS + Prisma | inscrições em eventos e atividades, capacidade, FIFO, confirmação assíncrona, cobrança no Payment (HTTP com circuit breaker), cancelamento, outbox e expiração |
-| payment | Python / FastAPI + `asyncpg` + `aio-pika` | cobranças (RF07): checkout no provedor, webhook, outbox, consumo de `registration.*`; detalhes em [services/payment](services/payment/README.md) |
+| payment | Python / FastAPI + CouchDB + `aio-pika` | cobranças (RF07): checkout, webhook, inbox/outbox no agregado, CAS e leases persistentes; detalhes em [services/payment](services/payment/README.md) |
 | fake-provider | Python / FastAPI | provedor de pagamento simulado (sistema externo): checkout hospedado, cartões de teste e webhook assinado |
 | checkin | Go + CouchDB | participantes inscritos, validação assíncrona e presenças documentais sem duplicatas |
 | certificates | Python / FastAPI | emissão com inscrição e presença, PNG e validação pública |
@@ -101,7 +117,12 @@ CouchDB:    documentos de presença e projeções exclusivos do Checkin, sem por
 | whoami | `traefik/whoami` | eco de headers, só para demonstrar o gateway |
 | PostgreSQL 17 | StatefulSet | database per service |
 | RabbitMQ 4.1 | StatefulSet | broker, topologia declarada em `infra/k8s/rabbitmq/topology.json` |
-| CouchDB 3.4 | StatefulSet | banco documental exclusivo do Checkin, CAS por `_rev` e PVC persistente |
+| CouchDB 3.4 | dois StatefulSets | instâncias independentes do Checkin e Payment, CAS por `_rev`, credenciais e PVCs próprios |
+
+Em clusters com o Payment PostgreSQL antigo, execute `make migrate-payment-couchdb`
+**antes** de `make up/build/deploy`; veja o [procedimento e recuperação](services/payment/README.md#migrar-o-histórico-postgresql).
+A origem legada não é excluída. A tela **Pagamentos** usa o endpoint real do Payment
+e atualiza cobranças e estornos a cada 5 segundos.
 
 ### Autenticação
 
@@ -179,6 +200,25 @@ Falhas:
 Configuração: `PAYMENT_URL` (padrão `http://payment`), `PAYMENT_TIMEOUT_MS`
 (2000), `PAYMENT_BREAKER_VOLUME` (5) e `PAYMENT_BREAKER_RESET_MS` (10000).
 
+Para demonstrar o circuit breaker sem interromper o cluster:
+
+```bash
+make test-circuit-breaker
+```
+
+O teste usa o `PaymentClient` e o `CheckoutService` reais do Registration contra
+um servidor HTTP local controlado que representa o Payment. Cinco respostas
+503 abrem o circuito; a chamada seguinte falha sem enviar HTTP, mesmo após a
+recuperação do servidor. Após o reset, uma sondagem fecha o circuito e as chamadas
+voltam a funcionar. Uma sondagem que ainda recebe 503 reabre o circuito.
+Os logs mostram as transições e os testes conferem o número de chamadas recebidas,
+o erro 503 do Registration e a compensação das reservas. Também cobrem timeout
+e recusas 4xx que não devem abrir o circuito.
+
+Somente nesse teste o reset é reduzido para 300 ms (produção: 10 s). Repositório
+e reservas são dublês em memória: o teste verifica a chamada de compensação,
+não altera dados reais nem depende de Kubernetes, banco, RabbitMQ ou Fake Provider.
+
 Todos os eventos usam `{eventId, type, version: 1, occurredAt, traceparent, payload}`:
 
 | Routing key | Payload |
@@ -230,7 +270,7 @@ curl -s $GW/whoami -H "authorization: Bearer $TOKEN"   # mostra os X-User-* inje
 
 ### Payment e provedor simulado
 
-O participante não chama o Payment: o Registration chama `POST /payments` direto no Service `payment` e devolve o `checkoutUrl`. Essa rota não existe no gateway, e a NetworkPolicy só deixa pods com `app=registration` e o Traefik chegarem no Payment. O participante paga na página do provedor simulado, em `/provider/checkout/{id}` no gateway. O resultado volta por webhook assinado (`POST /webhooks/provider`, sem JWT) e sai no RabbitMQ como `payment.confirmed`, `payment.declined` ou `payment.refunded`. O contrato completo está em [services/payment/README.md](services/payment/README.md). O `make smoke-payment` testa só o Payment (o script faz o papel do Registration); a saga completa é testada pelo `make smoke-registration`.
+O participante não chama o Payment: o Registration chama `POST /payments` direto no Service `payment` e devolve o `checkoutUrl`. Essa rota não existe no gateway, e a NetworkPolicy só deixa pods com `app=registration` e o Traefik chegarem no Payment. O Fake Provider roda no host, fora do cluster: o Payment o acessa via Service `ExternalName` e Traefik encaminha a página `/provider/checkout/{id}` para esse processo. O resultado volta por webhook assinado (`POST /webhooks/provider`, sem JWT) e sai no RabbitMQ como `payment.confirmed`, `payment.declined` ou `payment.refunded`. O contrato completo está em [services/payment/README.md](services/payment/README.md). Após `make up`, execute `make fake-provider` em outro terminal; `make smoke-payment` testa também inscrições gratuitas, aprovadas e recusadas pelo fluxo real de Registration.
 
 | Cartão de teste | Resultado |
 |---|---|
@@ -238,15 +278,15 @@ O participante não chama o Payment: o Registration chama `POST /payments` diret
 | `1111 1111 1111 1111` | recusado (`card_declined`) |
 | outro | erro de validação; o checkout continua aberto |
 
-Pelo gateway, com o token de quem é dono da cobrança: `GET /payments?registrationId=...` e `GET /payments/{id}`. O OpenAPI fica em `/payments/docs`. O `checkoutUrl` usa `http://localhost:8080` (`make port-forward`). Para usar o IP do minikube: `kubectl -n eventhub set env deployment/fake-provider PUBLIC_URL=http://$(minikube -p eventhub ip):30080`.
+Pelo gateway, com o token de quem é dono da cobrança: `GET /payments?registrationId=...` e `GET /payments/{id}`. O OpenAPI fica em `/payments/docs`. `make fake-provider` configura automaticamente o checkout e o webhook para o NodePort do minikube. Para usar um gateway diferente, configure `GATEWAY_URL` ao iniciar o provedor.
 
 Simulação de falhas (o `make deploy` volta tudo ao normal):
 
 ```bash
-kubectl -n eventhub set env deployment/fake-provider PROVIDER_MODE=decline    # recusa qualquer cartão
-kubectl -n eventhub set env deployment/fake-provider PROVIDER_MODE=timeout    # aceita e nunca responde: a reserva expira
-kubectl -n eventhub set env deployment/fake-provider PROVIDER_LATENCY_MS=3000 # provedor lento: POST /payments dá 503 em ~1,5 s
-kubectl -n eventhub scale deployment/fake-provider --replicas=0               # provedor fora: POST /payments dá 503 na hora
+PROVIDER_MODE=decline make fake-provider       # recusa qualquer cartão
+PROVIDER_MODE=timeout make fake-provider       # aceita e não envia webhook: a reserva expira
+PROVIDER_LATENCY_MS=3000 make fake-provider    # provedor lento: POST /payments dá 503 em ~1,5 s
+# Ctrl+C no terminal do Fake Provider simula indisponibilidade
 kubectl -n eventhub scale statefulset/rabbitmq --replicas=0                   # broker fora: pagamentos seguem, eventos ficam no outbox
 ```
 
@@ -256,7 +296,7 @@ Na `IngressRoute` do serviço, use os middlewares `strip-identity-headers` e dep
 
 O `strip-identity-headers` precisa vir antes: ele apaga headers `X-User-*` mandados pelo cliente, que senão chegariam ao serviço quando o token não tem aquele claim.
 
-O CNI do minikube (kindnet) aplica NetworkPolicy. O Payment e o provedor simulado têm policies em `infra/k8s/<serviço>/networkpolicy.yaml`. Um serviço novo que precise chamar o Payment direto tem que entrar no `from` da policy `payment`.
+O CNI do minikube (kindnet) aplica NetworkPolicy. O Payment tem policy em `infra/k8s/payment/networkpolicy.yaml`; o Fake Provider, executado no host, não tem policy de pod. Um serviço novo que precise chamar o Payment direto tem que entrar no `from` da policy `payment`.
 
 ## Estrutura
 

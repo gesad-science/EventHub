@@ -33,6 +33,9 @@ class DashboardRepository:
                       WHERE EXISTS (SELECT 1 FROM registrations r WHERE r.target_id=a.target_id
                         AND r.participant_id=a.participant_id AND r.status='confirmed')
                       GROUP BY a.target_id
+                    ), certificates_by_target AS (
+                      SELECT target_id, count(*)::int AS certificates FROM certificates
+                      WHERE organization_id=:org AND NOT deleted GROUP BY target_id
                     )
                     SELECT t.id, t.event_id AS "eventId", t.kind, t.title, t.status,
                       t.starts_at AS "startsAt", t.ends_at AS "endsAt",
@@ -41,11 +44,13 @@ class DashboardRepository:
                       CASE WHEN s.capacity IS NOT NULL THEN s.capacity-s.occupied-s.reserved END AS available,
                       coalesce(r.registrations, 0) AS registrations,
                       coalesce(r.confirmed, 0) AS "confirmedRegistrations",
-                      coalesce(r.waitlisted, 0) AS waitlisted, coalesce(a.checkins, 0) AS checkins
+                      coalesce(r.waitlisted, 0) AS waitlisted, coalesce(a.checkins, 0) AS checkins,
+                      coalesce(c.certificates, 0) AS certificates
                     FROM targets t JOIN targets parent ON parent.id=t.event_id
                     LEFT JOIN seats s ON s.target_id=t.id
                     LEFT JOIN registrations_by_target r ON r.target_id=t.id
                     LEFT JOIN attendance_by_target a ON a.target_id=t.id
+                    LEFT JOIN certificates_by_target c ON c.target_id=t.id
                     WHERE t.organization_id=:org AND t.status<>'DELETED'
                     ORDER BY t.starts_at DESC, t.id
                 """), params).mappings().all()
@@ -86,6 +91,9 @@ class DashboardRepository:
                     SELECT count(*)::int FROM registrations r JOIN targets t ON t.id=r.target_id
                     WHERE t.organization_id=:org AND r.kind='event' AND r.created_at IS NULL
                 """), params).scalar_one()
+                certificates = db.execute(text("""
+                    SELECT count(*)::int FROM certificates WHERE organization_id=:org AND NOT deleted
+                """), params).scalar_one()
                 last_projected = db.execute(text("SELECT max(processed_at) FROM processed_events")).scalar_one()
         rows = [dict(target) for target in targets]
         events = [row for row in rows if row["kind"] == "event"]
@@ -109,6 +117,9 @@ class DashboardRepository:
                 "registrations": sum(row["registrations"] for row in events),
                 "confirmedRegistrations": confirmed, "registeredUsers": users,
                 "activityRegistrations": sum(row["registrations"] for row in rows if row["kind"] == "activity"),
+                "activityConfirmedRegistrations": sum(row["confirmedRegistrations"] for row in rows if row["kind"] == "activity"),
+                "activityCheckins": sum(row["checkins"] for row in rows if row["kind"] == "activity"),
+                "certificates": certificates,
                 "occupancyRate": rate(occupied, capacity), "capacity": capacity,
                 "occupiedSeats": occupied, "reservedSeats": reserved, "availableSeats": capacity - occupied - reserved,
                 "unlimitedEvents": sum(row["active"] and row["capacity"] is None for row in events),

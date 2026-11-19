@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { PaymentClient, PaymentRejectedError, PaymentUnavailableError } = require('../dist/payment.client');
 const { CheckoutService } = require('../dist/checkout.service');
 
@@ -22,9 +23,19 @@ async function payment(handler, env = {}) {
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  Object.assign(process.env, { PAYMENT_URL: `http://127.0.0.1:${server.address().port}`, PAYMENT_TIMEOUT_MS: '200',
-    PAYMENT_BREAKER_VOLUME: '2', PAYMENT_BREAKER_RESET_MS: '60000' }, env);
-  const client = new PaymentClient();
+  const settings = { PAYMENT_URL: `http://127.0.0.1:${server.address().port}`, PAYMENT_TIMEOUT_MS: '200',
+    PAYMENT_BREAKER_VOLUME: '2', PAYMENT_BREAKER_RESET_MS: '60000', ...env };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  let client;
+  try {
+    Object.assign(process.env, settings);
+    client = new PaymentClient();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
   return { client, received, close: () => { client.onModuleDestroy(); server.closeAllConnections(); server.close(); } };
 }
 function reply(res, status, body) {
@@ -70,7 +81,7 @@ test('recusa 4xx não conta como falha do Payment', async () => {
   } finally { close(); }
 });
 
-function checkout({ create, due = [{ id: 'reg-1' }], created = ['reg-1'] } = {}) {
+function checkout({ create, paymentClient, due = [{ id: 'reg-1' }], created = ['reg-1'] } = {}) {
   const calls = [];
   const row = {
     id: 'reg-1', user_id: randomUUID(), event_id: randomUUID(), target_id: randomUUID(), kind: 'event',
@@ -90,9 +101,78 @@ function checkout({ create, due = [{ id: 'reg-1' }], created = ['reg-1'] } = {})
     get: async () => ({ id: row.id, checkoutUrl: 'http://checkout' }),
   };
   const payments = { create: async (input, traceparent) => { calls.push(['charge', input, traceparent]); return create(); } };
-  return { service: new CheckoutService(repo, registrations, payments), calls, row };
+  return { service: new CheckoutService(repo, registrations, paymentClient ?? payments), calls, row };
 }
 const actor = { id: randomUUID(), roles: ['participant'], orgId: null };
+
+async function waitForState(client, expected) {
+  const deadline = Date.now() + 2000;
+  while (client.state !== expected && Date.now() < deadline) await delay(10);
+  assert.equal(client.state, expected, `circuit breaker deveria chegar a ${expected}`);
+}
+
+test('demonstra closed → open → half_open → closed com HTTP real e compensação da reserva', async t => {
+  let available = false;
+  const charge = { id: randomUUID(), status: 'PENDING', checkoutUrl: 'http://localhost/checkout/demo' };
+  const { client, received, close } = await payment(res => {
+    reply(res, available ? 201 : 503, available ? charge : { detail: 'Payment indisponível' });
+  }, { PAYMENT_BREAKER_VOLUME: '5', PAYMENT_BREAKER_RESET_MS: '300' });
+  const { service, calls, row } = checkout({ paymentClient: client });
+  const register = () => service.register(actor, row.id, 'breaker-demo', trace);
+  const unavailable = () => assert.rejects(register(), error => {
+    assert.equal(error.getStatus(), 503);
+    assert.match(error.message, /vaga foi liberada/);
+    return true;
+  });
+  try {
+    await t.test('cinco falhas HTTP abrem o circuito e liberam as cinco reservas', async () => {
+      assert.equal(client.state, 'closed');
+      for (let i = 0; i < 5; i++) {
+        await unavailable();
+        assert.equal(client.state, i < 4 ? 'closed' : 'open');
+      }
+      assert.equal(received.length, 5);
+      assert.equal(calls.filter(call => call[0] === 'release').length, 5);
+      assert.ok(!calls.some(call => call[0] === 'attach' || call[0] === 'outbox'));
+    });
+    await t.test('circuito aberto bloqueia HTTP mesmo com Payment recuperado e compensa a reserva', async () => {
+      available = true;
+      await unavailable();
+      assert.equal(received.length, 5, 'circuito aberto não deve enviar POST /payments');
+      assert.deepEqual(calls.at(-1), ['release', actor.id, 'breaker-demo', ['reg-1']]);
+    });
+    await t.test('após reset, uma sondagem bem-sucedida fecha o circuito e cria checkout', async () => {
+      await waitForState(client, 'half_open');
+      const result = await register();
+      assert.equal(result.checkoutUrl, 'http://checkout');
+      assert.equal(client.state, 'closed');
+      assert.equal(received.length, 6);
+      assert.deepEqual(calls.at(-2), ['attach', row.id, charge.checkoutUrl]);
+      assert.equal(calls.at(-1)[1], 'registration.payment.requested');
+      assert.equal(calls.filter(call => call[0] === 'release').length, 6);
+    });
+    await t.test('circuito fechado volta a encaminhar chamadas normalmente', async () => {
+      await register();
+      assert.equal(client.state, 'closed');
+      assert.equal(received.length, 7);
+    });
+  } finally { close(); }
+});
+
+test('sondagem half_open com falha reabre o circuito e bloqueia novas chamadas HTTP', async () => {
+  const { client, received, close } = await payment(res => reply(res, 503, { detail: 'ainda indisponível' }),
+    { PAYMENT_BREAKER_VOLUME: '2', PAYMENT_BREAKER_RESET_MS: '300' });
+  try {
+    for (let i = 0; i < 2; i++) await assert.rejects(client.create(request, trace), PaymentUnavailableError);
+    assert.equal(client.state, 'open');
+    await waitForState(client, 'half_open');
+    await assert.rejects(client.create(request, trace), PaymentUnavailableError);
+    assert.equal(client.state, 'open');
+    assert.equal(received.length, 3);
+    await assert.rejects(client.create(request, trace), PaymentUnavailableError);
+    assert.equal(received.length, 3);
+  } finally { close(); }
+});
 
 test('inscrição paga devolve o checkout e publica registration.payment.requested', async () => {
   const paymentId = randomUUID();

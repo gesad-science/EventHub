@@ -224,3 +224,5 @@ __marimo__/
 node_modules/
 infra/k8s/secrets/*
 !infra/k8s/secrets/*.example
+FrontEnd/test-results/
+FrontEnd/playwright-report/

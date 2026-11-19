@@ -12,6 +12,9 @@ class Overview(BaseModel):
     confirmedRegistrations: int
     registeredUsers: int
     activityRegistrations: int
+    activityConfirmedRegistrations: int
+    activityCheckins: int
+    certificates: int
     occupancyRate: float
     capacity: int
     occupiedSeats: int
@@ -52,6 +55,7 @@ class TargetMetrics(BaseModel):
     checkins: int
     occupancyRate: float
     attendanceRate: float
+    certificates: int
 
 
 class PaymentMetrics(BaseModel):

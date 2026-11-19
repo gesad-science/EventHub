@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fluxo de pagamento ponta a ponta. O script faz o papel do Registration: chama o POST /payments
-# interno de dentro do cluster e publica eventos registration.* no RabbitMQ. O pagamento é feito
+# interno de dentro do cluster e envia comandos sinteticos apenas a q.payment. O pagamento é feito
 # pelo checkout hospedado (via gateway), e a cobrança é consultada pelo gateway com o JWT do participante.
 set -euo pipefail
 GW="${GATEWAY_URL:-http://$(minikube -p "${MINIKUBE_PROFILE:-eventhub}" ip):30080}"
@@ -57,8 +57,8 @@ publish_registration_event() { # tipo, registrationId
   local event
   event=$(printf '{"eventId":"%s","type":"%s","version":1,"occurredAt":"%s","traceparent":null,"payload":{"registrationId":"%s"}}' \
     "$(uuid)" "$1" "$(date -u +%FT%TZ)" "$2")
-  rmq POST /exchanges/%2F/eventhub.events/publish \
-    "$(node -e 'console.log(JSON.stringify({properties:{content_type:"application/json"},routing_key:process.argv[1],payload:process.argv[2],payload_encoding:"string"}))' "$1" "$event")"
+  rmq POST /exchanges/%2F/amq.default/publish \
+    "$(node -e 'console.log(JSON.stringify({properties:{content_type:"application/json"},routing_key:"q.payment",payload:process.argv[1],payload_encoding:"string"}))' "$event")"
 }
 uuid() { node -e 'console.log(require("node:crypto").randomUUID())'; }
 
@@ -79,11 +79,9 @@ echo "gateway: $GW"
 check "health do payment (com banco)" 200 "$(status "$GW/health/payment")"
 check "health do fake-provider" 200 "$(status "$GW/health/fake-provider")"
 check "POST /payments não é exposto no gateway" 404 "$(status -X POST "$GW/payments" -H 'content-type: application/json' -d '{}')"
-# NetworkPolicies: só o Traefik e o Registration chegam no Payment; o provedor só sai para o Traefik.
+# NetworkPolicy: só o Traefik e o Registration chegam no Payment. O Fake Provider é externo ao cluster.
 check "outro serviço (identity) não alcança o Payment" bloqueado "$(reach_from_node identity http://payment/health)"
-check "provedor não alcança o Payment sem passar pelo gateway" bloqueado "$(reach_from_python fake-provider http://payment/health)"
-check "provedor não alcança outros serviços" bloqueado "$(reach_from_python fake-provider http://identity/health)"
-check "Payment alcança a API do provedor" 200 "$(reach_from_python payment http://fake-provider/health)"
+check "Payment alcança o Fake Provider externo" 200 "$(reach_from_python payment http://fake-provider:8000/health)"
 
 email="pay-$(date +%s)@example.com"
 curl -sf -X POST "$GW/auth/register" -H 'content-type: application/json' \
@@ -100,7 +98,7 @@ rmq PUT "/queues/%2F/$queue" '{"durable":false,"auto_delete":false,"arguments":{
 rmq POST "/bindings/%2F/e/eventhub.events/q/$queue" '{"routing_key":"payment.#"}'
 
 # 1) Cartão 4242: aprovado.
-reg_ok="smoke-$(date +%s)-ok"
+reg_ok="$(uuid)"
 out=$(create_payment "$reg_ok" "$user_id" 8990)
 check "Registration cria a cobrança" 201 "$(head -1 <<<"$out")"
 pay_ok=$(tail -1 <<<"$out" | field id)
@@ -118,7 +116,7 @@ check "GET /payments/{id} de outro usuário" 404 "$(status "$GW/payments/$pay_ok
 check "lista por registrationId" "$pay_ok" "$(curl -s "$GW/payments?registrationId=$reg_ok" -H "authorization: Bearer $token" | field 0.id)"
 
 # 2) Cartão 1111: recusado.
-reg_no="smoke-$(date +%s)-declined"
+reg_no="$(uuid)"
 out=$(create_payment "$reg_no" "$user_id" 4500)
 pay_no=$(tail -1 <<<"$out" | field id)
 checkout_path_no="/provider/checkout/$(tail -1 <<<"$out" | field checkoutUrl | sed 's#.*/provider/checkout/##')"
@@ -127,7 +125,7 @@ check "provedor recusa o 1111" declined "$paid"
 check "cobrança recusada" DECLINED "$(wait_status "$pay_no" DECLINED)"
 
 # 3) registration.expired antes de pagar: cobrança expira e o checkout é cancelado no provedor.
-reg_exp="smoke-$(date +%s)-expired"
+reg_exp="$(uuid)"
 out=$(create_payment "$reg_exp" "$user_id" 3000)
 pay_exp=$(tail -1 <<<"$out" | field id)
 checkout_path_exp="/provider/checkout/$(tail -1 <<<"$out" | field checkoutUrl | sed 's#.*/provider/checkout/##')"

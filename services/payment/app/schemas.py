@@ -5,6 +5,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from .domain import Status
+from .db import PaymentRecord
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 
@@ -48,9 +49,9 @@ class PaymentOut(CamelModel):
     updated_at: datetime
 
     @classmethod
-    def from_row(cls, row) -> "PaymentOut":
-        data = {name: row[name] for name in cls.model_fields}
-        if row["status"] != Status.PENDING:
+    def from_row(cls, row: PaymentRecord) -> "PaymentOut":
+        data = row.model_dump(include=set(cls.model_fields))
+        if row.status != Status.PENDING:
             data["checkout_url"] = None
         return cls(**data)
 

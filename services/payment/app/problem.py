@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from .db import StorageUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ def problem_response(
 
 
 def register_problem_handlers(app: FastAPI) -> None:
+    @app.exception_handler(StorageUnavailable)
+    async def _storage(request: Request, exc: StorageUnavailable):
+        log.error("persistencia do Payment indisponivel", exc_info=exc)
+        return problem_response(request, 503, "Service Unavailable", "banco de pagamentos indisponível")
+
     @app.exception_handler(Problem)
     async def _problem(request: Request, exc: Problem):
         return problem_response(request, exc.status, exc.title, exc.detail, headers=exc.headers)

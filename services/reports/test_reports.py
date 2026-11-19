@@ -81,7 +81,7 @@ class ReportsTests(unittest.TestCase):
 
     def setUp(self):
         with self.engine.begin() as db:
-            db.execute(text("TRUNCATE targets, seats, registrations, attendances, payments, payment_orders, processed_events"))
+            db.execute(text("TRUNCATE targets, seats, registrations, attendances, payments, payment_orders, certificates, processed_events"))
         self.projector = Projector(self.engine)
         self.repo = DashboardRepository(self.engine)
         self.org, self.event, self.person = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -117,6 +117,13 @@ class ReportsTests(unittest.TestCase):
         return self.publish(f"payment.{status}", {"registrationId": str(reg), "paymentId": str(payment_id),
                             "amountCents": amount_cents, "currency": "BRL"}, occurred)
 
+    def certificate(self, certificate_id=None, target=None, org=None, deleted=False, occurred=NOW):
+        return self.publish("certificate.deleted" if deleted else "certificate.issued", {
+            "certificateId": str(certificate_id or uuid.uuid4()), "participantId": str(self.person),
+            "targetId": str(target or self.event), "organizationId": str(org or self.org),
+            "issuedAt": NOW.isoformat(),
+        }, occurred)
+
     def dashboard(self):
         return self.repo.dashboard(self.org, NOW)
 
@@ -143,12 +150,59 @@ class ReportsTests(unittest.TestCase):
         self.assertEqual(metrics["overview"]["totalEvents"], 1)
         self.assertEqual(metrics["overview"]["registrations"], 1)
         self.assertEqual(metrics["overview"]["activityRegistrations"], 1)
+        self.assertEqual(metrics["overview"]["activityConfirmedRegistrations"], 1)
+        self.assertEqual(metrics["overview"]["activityCheckins"], 1)
         self.assertEqual(metrics["overview"]["registeredUsers"], 1)
         self.assertEqual(metrics["overview"]["checkins"], 1)
         self.assertEqual(metrics["overview"]["attendanceRate"], 100)
         self.assertEqual(metrics["overview"]["occupancyRate"], 20)
         self.assertEqual(len(metrics["targets"]), 2)
         self.assertEqual(metrics["trend"][-1]["registrations"], 1)
+
+    def test_certificates_are_deduplicated_scoped_and_counted_per_target(self):
+        self.target()
+        activity = uuid.uuid4()
+        self.target(activity, "activity")
+        issued = self.certificate()
+        self.assertFalse(self.projector.dispatch(issued))
+        duplicate = {**issued, "eventId": str(uuid.uuid4())}
+        self.projector.dispatch(duplicate)
+        self.certificate(target=activity)
+        self.certificate(org=uuid.uuid4())
+        data = self.dashboard()
+        self.assertEqual(data["overview"]["certificates"], 2)
+        self.assertEqual({row["id"]: row["certificates"] for row in data["targets"]},
+                         {self.event: 1, activity: 1})
+        Dashboard.model_validate({**data, "streamConnected": True})
+
+    def test_deleted_certificate_is_terminal_and_reissue_uses_new_id(self):
+        certificate_id = uuid.uuid4()
+        deleted = self.certificate(certificate_id, deleted=True, occurred=NOW + timedelta(seconds=1))
+        self.certificate(certificate_id)
+        self.certificate(certificate_id, occurred=NOW + timedelta(seconds=2))
+        self.assertFalse(self.projector.dispatch(deleted))
+        self.assertEqual(self.dashboard()["overview"]["certificates"], 0)
+        self.certificate()
+        self.assertEqual(self.dashboard()["overview"]["certificates"], 1)
+        self.target()
+        self.assertEqual(self.dashboard()["targets"][0]["certificates"], 1)
+
+    def test_all_service_facts_join_without_double_counting_activity_or_money(self):
+        self.target()
+        activity = uuid.uuid4()
+        self.target(activity, "activity")
+        event_registration = self.registration()
+        activity_registration = self.registration(activity, "activity")
+        self.attendance()
+        self.attendance(activity)
+        self.certificate()
+        self.certificate(target=activity)
+        self.payment(event_registration, uuid.uuid4(), amount_cents=1000)
+        self.payment(activity_registration, uuid.uuid4(), amount_cents=1550)
+        data = self.dashboard()["overview"]
+        self.assertEqual((data["registrations"], data["confirmedRegistrations"], data["checkins"]), (1, 1, 1))
+        self.assertEqual((data["activityRegistrations"], data["activityConfirmedRegistrations"], data["activityCheckins"]), (1, 1, 1))
+        self.assertEqual((data["certificates"], data["approvedPayments"], data["revenue"]), (2, 2, 25.5))
 
     def test_duplicates_and_out_of_order_snapshots_do_not_regress(self):
         original = self.target()

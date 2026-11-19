@@ -69,6 +69,14 @@ class Payment(PaymentOrder):
     paymentId: uuid.UUID
 
 
+class Certificate(BaseModel):
+    certificateId: uuid.UUID
+    participantId: uuid.UUID
+    targetId: uuid.UUID
+    organizationId: uuid.UUID
+    issuedAt: AwareDatetime
+
+
 REGISTRATION_TYPES = {
     "registration.updated", "registration.created", "registration.confirmed",
     "registration.cancelled", "registration.expired", "registration.declined",
@@ -77,6 +85,7 @@ REGISTRATION_TYPES = {
 CATALOG_TYPES = {f"catalog.{kind}.{action}" for kind in ("event", "activity")
                  for action in ("created", "updated", "published", "cancelled", "deleted")}
 PAYMENT_TYPES = {"payment.confirmed", "payment.declined", "payment.refunded"}
+CERTIFICATE_TYPES = {"certificate.issued", "certificate.deleted"}
 
 
 def project_seats(db: Connection, target_id: uuid.UUID, capacity: int | None,
@@ -97,7 +106,7 @@ class Projector:
 
     def dispatch(self, raw: dict) -> bool:
         event_type = raw.get("type")
-        if event_type not in CATALOG_TYPES | REGISTRATION_TYPES | PAYMENT_TYPES | {
+        if event_type not in CATALOG_TYPES | REGISTRATION_TYPES | PAYMENT_TYPES | CERTIFICATE_TYPES | {
             "registration.seats.changed", "registration.payment.requested", "attendance.checked_in",
         }:
             return False
@@ -167,6 +176,19 @@ class Projector:
                 INSERT INTO payment_orders VALUES (:registration, :amount)
                 ON CONFLICT DO NOTHING
             """), dict(registration=order.registrationId, amount=order.amount))
+        elif event_type in CERTIFICATE_TYPES:
+            certificate = Certificate.model_validate(data)
+            db.execute(text("""
+                INSERT INTO certificates
+                  (id, participant_id, target_id, organization_id, issued_at, deleted, source_occurred_at)
+                VALUES (:id, :person, :target, :org, :issued, :deleted, :version)
+                ON CONFLICT (id) DO UPDATE SET
+                  deleted=certificates.deleted OR excluded.deleted,
+                  source_occurred_at=greatest(certificates.source_occurred_at, excluded.source_occurred_at)
+            """), dict(id=certificate.certificateId, person=certificate.participantId,
+                       target=certificate.targetId, org=certificate.organizationId,
+                       issued=certificate.issuedAt, deleted=event_type == "certificate.deleted",
+                       version=envelope.occurredAt))
         else:
             payment = Payment.model_validate(data)
             status = event_type.split(".")[1]

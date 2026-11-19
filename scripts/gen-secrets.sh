@@ -42,6 +42,11 @@ COUCHDB_USER=checkin
 COUCHDB_PASSWORD=$(rand)
 EOT
 
+write_once payment-couchdb.env <<EOT
+COUCHDB_USER=payment
+COUCHDB_PASSWORD=$(rand)
+EOT
+
 write_once rabbitmq.env <<EOT
 RABBITMQ_USER=eventhub
 RABBITMQ_PASSWORD=$(rand)

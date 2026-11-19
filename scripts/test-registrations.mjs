@@ -22,7 +22,8 @@ function broker(action, payload) {
           for (const key of ['registration.payment.requested', 'registration.catalog.requested', 'registration.refund_requested'])
             await channel.bindQueue(queue, 'eventhub.events', key);
         } else if (action === 'publish') {
-          await new Promise((resolve, reject) => channel.publish('eventhub.events', payload.type,
+          // Resultados sinteticos exercitam apenas o Registration, sem criar receita no Reports.
+          await new Promise((resolve, reject) => channel.publish('', 'q.registration',
             Buffer.from(JSON.stringify(payload)), { persistent: true, contentType: 'application/json' },
             error => error ? reject(error) : resolve()));
         } else if (action === 'drain') {
@@ -318,6 +319,9 @@ try {
   console.log('ok   FIFO persistente promove automaticamente somente após liberação da vaga');
 
   if ((await http('GET', '/health/payment')).status !== 200) {
+    if (process.env.REQUIRE_PAYMENT === '1') {
+      throw new Error('Payment indisponível no gateway; os cenários pagos são obrigatórios neste smoke.');
+    }
     console.log('skip cenários pagos: Payment e Fake Provider não respondem no gateway (/health/payment).');
   } else {
     const paid = await event(10, 3);

@@ -1,96 +1,162 @@
+"""CouchDB: uma cobranca, inbox, outbox e leases no mesmo documento atomico."""
+import asyncio
+import hashlib
 import json
-import logging
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+from typing import TypeVar
+from urllib.parse import quote
 
-import asyncpg
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
-log = logging.getLogger(__name__)
+from .domain import Action, Status
 
-MIGRATIONS: list[tuple[str, str]] = [
-    (
-        "001_init",
-        """
-        CREATE TABLE payments (
-            id                   uuid PRIMARY KEY,
-            -- Uma cobrança por inscrição: é o que torna o POST /payments idempotente.
-            registration_id      text NOT NULL UNIQUE,
-            user_id              uuid NOT NULL,
-            activity_id          text,
-            event_id             text,
-            org_id               uuid,
-            amount_cents         integer NOT NULL CHECK (amount_cents > 0),
-            currency             char(3) NOT NULL,
-            description          text,
-            status               text NOT NULL CHECK (status IN
-                                   ('PENDING', 'CONFIRMED', 'DECLINED', 'EXPIRED',
-                                    'CANCELLED', 'REFUND_PENDING', 'REFUNDED')),
-            failure_reason       text,
-            provider_checkout_id text UNIQUE,
-            checkout_url         text,
-            card_last4           text,
-            provider_refund_id   text,
-            expires_at           timestamptz NOT NULL,
-            confirmed_at         timestamptz,
-            refunded_at          timestamptz,
-            -- Trabalho pendente com o provedor (cancelar checkout / estornar) e próxima vez que o
-            -- worker deve olhar a cobrança (ação, retry com backoff ou reconciliação).
-            provider_action      text CHECK (provider_action IN ('cancel', 'refund')),
-            next_sync_at         timestamptz,
-            sync_attempts        integer NOT NULL DEFAULT 0,
-            traceparent          text,
-            created_at           timestamptz NOT NULL DEFAULT now(),
-            updated_at           timestamptz NOT NULL DEFAULT now()
-        );
-        CREATE INDEX payments_next_sync_idx ON payments (next_sync_at) WHERE next_sync_at IS NOT NULL;
-        CREATE INDEX payments_user_idx ON payments (user_id, created_at DESC);
-        CREATE INDEX payments_org_idx ON payments (org_id, created_at DESC) WHERE org_id IS NOT NULL;
-
-        -- Transactional Outbox: o evento é gravado na mesma transação da mudança de estado.
-        CREATE TABLE outbox (
-            id           uuid PRIMARY KEY,
-            type         text NOT NULL,
-            envelope     jsonb NOT NULL,
-            occurred_at  timestamptz NOT NULL DEFAULT now(),
-            published_at timestamptz
-        );
-        CREATE INDEX outbox_unpublished_idx ON outbox (occurred_at) WHERE published_at IS NULL;
-
-        -- Deduplicação de eventos do broker (eventId) e de webhooks do provedor (id do evento).
-        CREATE TABLE processed_events (
-            event_id     text PRIMARY KEY,
-            source       text NOT NULL,
-            type         text,
-            processed_at timestamptz NOT NULL DEFAULT now()
-        );
-        """,
-    ),
-]
+T = TypeVar("T")
 
 
-async def _init_connection(conn: asyncpg.Connection) -> None:
-    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+class StorageUnavailable(Exception):
+    pass
 
 
-async def create_pool(dsn: str, *, max_size: int = 10) -> asyncpg.Pool:
-    return await asyncpg.create_pool(dsn, min_size=1, max_size=max_size, init=_init_connection)
+class PaymentRecord(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: uuid.UUID
+    registration_id: str
+    user_id: uuid.UUID
+    activity_id: str | None = None
+    event_id: str | None = None
+    org_id: uuid.UUID | None = None
+    amount_cents: int = Field(gt=0)
+    currency: str
+    description: str | None = None
+    status: Status = Status.PENDING
+    failure_reason: str | None = None
+    provider_checkout_id: str | None = None
+    checkout_url: str | None = None
+    card_last4: str | None = None
+    provider_refund_id: str | None = None
+    expires_at: datetime
+    confirmed_at: datetime | None = None
+    refunded_at: datetime | None = None
+    provider_action: Action | None = None
+    next_sync_at: datetime | None = None
+    sync_attempts: int = 0
+    sync_token: str | None = None
+    traceparent: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
-async def migrate(pool: asyncpg.Pool) -> None:
-    """Aplica as migrações pendentes. O advisory lock serializa réplicas que sobem juntas."""
-    async with pool.acquire() as conn:
-        await conn.execute("SELECT pg_advisory_lock(hashtext('payment_migrations'))")
+class PaymentDocument(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    doc_id: str = Field(alias="_id")
+    revision: str | None = Field(default=None, alias="_rev")
+    type: str = "payment"
+    payment: PaymentRecord
+    inbox: list[str] = Field(default_factory=list)
+    outbox: list[dict] = Field(default_factory=list)
+    relay_until: datetime | None = None
+    relay_token: str | None = None
+
+
+def document_id(registration_id: str) -> str:
+    return "payment:" + hashlib.sha256(registration_id.encode()).hexdigest()
+
+
+class PaymentStore:
+    def __init__(self, url: str, database: str, user: str, password: str, *, transport=None):
+        if not database or not database[0].islower() or "/" in database:
+            raise ValueError("Nome de banco CouchDB invalido")
+        self.database = database
+        self.user = user
+        self.client = httpx.AsyncClient(
+            base_url=url.rstrip("/") + "/", auth=(user, password), timeout=10, transport=transport,
+        )
+        self.path = quote(database, safe="")
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    async def request(self, method: str, path: str, *, allowed: tuple[int, ...] = (), **kwargs) -> httpx.Response:
         try:
-            await conn.execute(
-                """CREATE TABLE IF NOT EXISTS schema_migrations (
-                       id         text PRIMARY KEY,
-                       applied_at timestamptz NOT NULL DEFAULT now())"""
-            )
-            applied = {r["id"] for r in await conn.fetch("SELECT id FROM schema_migrations")}
-            for mid, sql in MIGRATIONS:
-                if mid in applied:
-                    continue
-                async with conn.transaction():
-                    await conn.execute(sql)
-                    await conn.execute("INSERT INTO schema_migrations (id) VALUES ($1)", mid)
-                log.info("migração aplicada: %s", mid)
-        finally:
-            await conn.execute("SELECT pg_advisory_unlock(hashtext('payment_migrations'))")
+            response = await self.client.request(method, path, **kwargs)
+        except httpx.TransportError as error:
+            raise StorageUnavailable("CouchDB do Payment indisponivel") from error
+        if response.status_code not in allowed and response.is_error:
+            raise StorageUnavailable(f"CouchDB do Payment respondeu HTTP {response.status_code}")
+        return response
+
+    async def initialize(self) -> None:
+        await self.request("PUT", self.path, allowed=(412,))
+        # Nenhum acesso anonimo, mesmo se a configuracao global do CouchDB mudar.
+        await self.request("PUT", f"{self.path}/_security", json={
+            "admins": {"names": [self.user], "roles": []},
+            "members": {"names": [], "roles": ["payment"]},
+        })
+        views = {
+            "by_id": "function(d){if(d.type==='payment')emit(d.payment.id,null);}",
+            "by_user": "function(d){if(d.type==='payment')emit([d.payment.user_id,d.payment.created_at,d.payment.id],null);}",
+            "by_org": "function(d){if(d.type==='payment'&&d.payment.org_id)emit([d.payment.org_id,d.payment.created_at,d.payment.id],null);}",
+            "due": "function(d){if(d.type==='payment'&&d.payment.next_sync_at)emit(d.payment.next_sync_at,null);}",
+            "outbox": "function(d){if(d.type==='payment'&&d.outbox.length)emit(d._id,null);}",
+        }
+        design_id = "_design/payments"
+        desired = {"_id": design_id, "views": {name: {"map": code} for name, code in views.items()}}
+        for _ in range(30):
+            current = await self.request("GET", f"{self.path}/{design_id}", allowed=(404,))
+            body = current.json() if current.status_code == 200 else {}
+            if body.get("views") == desired["views"]:
+                return
+            result = await self.request("PUT", f"{self.path}/{design_id}",
+                                        json={**desired, **({"_rev": body["_rev"]} if "_rev" in body else {})},
+                                        allowed=(409,))
+            if result.status_code != 409:
+                return
+        raise StorageUnavailable("Conflitos ao inicializar indices CouchDB")
+
+    async def ready(self) -> None:
+        await self.request("GET", self.path)
+
+    async def load(self, doc_id: str) -> PaymentDocument | None:
+        response = await self.request("GET", f"{self.path}/{quote(doc_id, safe='')}", allowed=(404,))
+        return None if response.status_code == 404 else PaymentDocument.model_validate(response.json())
+
+    async def save(self, document: PaymentDocument) -> bool:
+        body = document.model_dump(mode="json", by_alias=True, exclude_none=False)
+        if document.revision is None:
+            body.pop("_rev")
+        response = await self.request("PUT", f"{self.path}/{quote(document.doc_id, safe='')}",
+                                      json=body, allowed=(409,))
+        if response.status_code == 409:
+            return False
+        document.revision = response.json()["rev"]
+        return True
+
+    async def mutate(self, doc_id: str, change: Callable[[PaymentDocument], T]) -> T:
+        for attempt in range(50):
+            document = await self.load(doc_id)
+            if document is None:
+                raise StorageUnavailable("Cobranca desapareceu do CouchDB")
+            result = change(document)
+            if await self.save(document):
+                return result
+            await asyncio.sleep(min(0.002 * (attempt + 1), 0.05))
+        raise StorageUnavailable("Limite de conflitos concorrentes no CouchDB")
+
+    async def view(self, name: str, **params) -> list[PaymentDocument]:
+        response = await self.request("GET", f"{self.path}/_design/payments/_view/{name}",
+                                      params={"include_docs": "true", **params})
+        return [PaymentDocument.model_validate(row["doc"]) for row in response.json()["rows"]]
+
+    async def by_id(self, payment_id: uuid.UUID) -> PaymentDocument | None:
+        documents = await self.view("by_id", key=json.dumps(str(payment_id)))
+        return documents[0] if documents else None
+
+    async def legacy_processed(self, event_id: str) -> bool:
+        key = "processed:" + hashlib.sha256(event_id.encode()).hexdigest()
+        response = await self.request("HEAD", f"{self.path}/{key}", allowed=(404,))
+        return response.status_code == 200

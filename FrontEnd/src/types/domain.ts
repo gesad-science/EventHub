@@ -78,6 +78,7 @@ export interface Payment {
   id: string
   registrationId: string
   amount: number
+  currency?: string
   status: PaymentStatus
   createdAt: string
 }
@@ -131,6 +132,9 @@ export interface DashboardMetrics {
   confirmedRegistrations: number
   registeredUsers: number
   activityRegistrations: number
+  activityConfirmedRegistrations: number
+  activityCheckins: number
+  certificates: number
   capacity: number
   occupiedSeats: number
   reservedSeats: number
@@ -148,6 +152,7 @@ export interface ReportDashboard {
     startsAt: string; endsAt: string; active: boolean; capacity: number | null
     occupied: number; reserved: number; available: number | null; registrations: number
     confirmedRegistrations: number; waitlisted: number; checkins: number
+    certificates: number
     occupancyRate: number; attendanceRate: number
   }>
   payments: { confirmed: number; declined: number; refunded: number; pending: number }

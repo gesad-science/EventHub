@@ -25,6 +25,11 @@ Erros usam `application/problem+json`; falhas de banco retornam 503.
   inscrições confirmadas e participantes distintos confirmados.
 - `activityRegistrations`: pedidos em atividades, separados dos eventos para não
   contar novamente a inscrição do participante no evento pai.
+- `activityConfirmedRegistrations` e `activityCheckins`: confirmações e presenças
+  das atividades, sem misturá-las às métricas dos eventos.
+- `certificates`: certificados de eventos e atividades emitidos e não removidos,
+  deduplicados por `certificateId`. Uma reemissão após remoção tem outro ID.
+  Remoções são terminais para o mesmo ID, mesmo se a emissão chegar depois.
 - Capacidade, ocupadas, reservadas, disponíveis e taxa de ocupação dos **eventos
   publicados com capacidade finita**. Ocupadas incluem a ocupação inicial configurada
   pelo organizador. Disponíveis = capacidade − ocupadas − reservadas.
@@ -40,8 +45,8 @@ Erros usam `application/problem+json`; falhas de banco retornam 503.
 - Receita bruta, reembolsos confirmados e receita líquida. A receita inclui cobranças
   de eventos e atividades, mas cada `paymentId` é contado uma única vez.
 
-`targets` detalha cada evento/atividade com vagas, inscrições por estado, espera e
-comparecimento. Destinos cancelados são marcados inativos e não entram na capacidade
+`targets` detalha cada evento/atividade com vagas, inscrições por estado, espera,
+comparecimento e certificados não removidos. Destinos cancelados são marcados inativos e não entram na capacidade
 geral; destinos excluídos não aparecem. Os totais de inscrições e pagamentos preservam
 o histórico mesmo após cancelamento. Cancelar uma inscrição não simula reembolso.
 
@@ -65,6 +70,7 @@ Envelope: `{eventId, type, version: 1, occurredAt, traceparent, payload}`.
 | `registration.payment.requested` | `registrationId, amountCents, currency: "BRL"` (cobrança criada, aguardando o participante) |
 | `payment.confirmed/declined/refunded` | `paymentId, registrationId, amountCents, currency: "BRL"` |
 | `attendance.checked_in` | `participantId, targetId, checkedInAt` |
+| `certificate.issued/deleted` | `certificateId, participantId, targetId, organizationId, issuedAt` |
 
 Valores chegam em centavos (`amountCents`), como o Payment publica, e são projetados
 em reais. O Reports não estima receita pelo preço das inscrições: sem eventos do
@@ -107,11 +113,35 @@ make test-reports
 make smoke-reports
 ```
 
+### Recuperar uma implantação antiga
+
+Depois de reconstruir a imagem e reiniciar o Reports, execute `make replay-reports`.
+O comando reenvia os envelopes originais de emissão/remoção preservados no outbox
+do Certificates (eventos antes ignorados) e recupera as mensagens de `q.reports.dlq`
+(por exemplo, pagamentos recusados pelo contrato antigo `amount` em vez de `amountCents`).
+Cada serviço acessa apenas seu próprio banco. O replay usa o exchange padrão,
+diretamente para **q.reports**, sem repetir e-mails, pagamentos ou outras ações.
+Mensagens da DLQ só são confirmadas após publisher confirm; `eventId` e IDs de
+negócio preservados tornam a operação repetível sem duplicar indicadores.
+Confira os logs e a DLQ após o consumo: contratos ainda inválidos voltam para a DLQ.
+Esse comando não substitui backup nem reconstrói outboxes já apagados.
+
+Se testes antigos publicaram pagamentos sintéticos no exchange global, use,
+**após conferir e autorizar a limpeza**, `make reconcile-reports-payments`.
+O comando lê apenas os IDs de cobranças no próprio Payment e remove da projeção do
+Reports os pagamentos ausentes dessa lista, anteriores à captura. Não altera o
+Payment nem os demais indicadores e preserva a inbox. Execute com as operações
+de pagamento pausadas; não use se o banco de origem estiver incompleto/restaurando.
+Os smokes direcionam comandos/resultados sintéticos apenas às filas dos serviços
+sob teste para não inventar receita nem gerar mensagens inválidas no Reports.
+
 O smoke cria organizações e participantes próprios, eventos e atividades reais,
-inscrições e check-in pelo gateway. Verifica isolamento, atualização de vagas, série
-UTC, duplicatas, persistência após reiniciar Reports e receita líquida. O pagamento
-e o estorno passam pelo Payment real (checkout do provedor simulado); só a
-reentrega duplicada é publicada pelo smoke. Sem o Payment no cluster, essa parte é pulada.
+inscrições, check-in de evento/atividade e emissão/remoção/reemissão de certificado
+pelo gateway. Verifica isolamento, atualização de vagas, série UTC, duplicatas,
+persistência após reiniciar Reports e receita líquida. Aprovação, recusa e estorno
+passam pelo Payment real (checkout do provedor simulado); só a
+reentrega duplicada é publicada pelo smoke. Payment e Fake Provider são obrigatórios;
+o smoke falha explicitamente se não estiverem disponíveis.
 Os eventos de teste são cancelados ao final; contas e histórico permanecem.
 Não execute esse smoke durante uso compartilhado sem combinar o reinício do Reports.
 

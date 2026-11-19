@@ -124,6 +124,8 @@ try {
     assert.equal(result.status, 200, JSON.stringify(result.data));
     return true;
   }, 'readiness de Reports pelo gateway');
+  await expect(200, 'GET', '/health/payment');
+  await expect(200, 'GET', '/health/fake-provider');
   await expect(200, 'GET', '/reports/openapi.json');
   await expect(401, 'GET', '/api/v1/reports/dashboard');
   organizer = await account('org', 'organizer');
@@ -134,8 +136,9 @@ try {
   const free = await event();
   const activity = await expect(201, 'POST', `/api/v1/events/${free.id}/activities`, {
     title: `Oficina Reports ${run}`, capacity: 3, price: 0,
-    starts_at: new Date(Date.now() + 600000).toISOString(),
+    starts_at: new Date(Date.now() - 30000).toISOString(),
     ends_at: new Date(Date.now() + 3600000).toISOString(),
+    registration_closes_at: new Date(Date.now() + 1800000).toISOString(),
   }, organizer.token);
   await register(ana, free.id);
   await register(ana, activity.id);
@@ -163,46 +166,81 @@ try {
   assert.equal(initial.trend.length, 30);
   assert.equal(initial.trend.reduce((sum, point) => sum + point.registrations, 0), 1);
   assert.equal(initial.targets.find(row => row.id === activity.id).confirmedRegistrations, 1);
+  assert.equal(initial.overview.activityConfirmedRegistrations, 1);
+  assert.equal(initial.overview.activityCheckins, 0);
+  let activityRoster;
+  await until(async () => {
+    const result = await http('GET', `/api/v1/checkins/targets/${activity.id}/registrations`, undefined, organizer.token);
+    if (result.status === 503) return false;
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    activityRoster = result.data.find(row => row.participantId === ana.id && row.status === 'confirmed');
+    return !!activityRoster;
+  }, 'roster da atividade');
+  await expect(202, 'POST', `/api/v1/checkins/registrations/${activityRoster.registrationId}`, undefined, organizer.token);
+  await until(async () => (await dashboard()).overview.activityCheckins === 1, 'presença independente na atividade');
+  await until(async () => {
+    const result = await http('GET', `/api/v1/certificates/targets/${free.id}/participants`, undefined, organizer.token);
+    if ([404, 503].includes(result.status)) return false;
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    return result.data.some(person => person.id === ana.id);
+  }, 'projeções de elegibilidade do Certificates');
+  const certificate = await expect(201, 'POST', '/api/v1/certificates', {
+    participantId: ana.id, targetId: free.id,
+  }, organizer.token);
+  await until(async () => {
+    const data = await dashboard();
+    return data.overview.certificates === 1 && data.targets.find(row => row.id === free.id).certificates === 1;
+  }, 'certificado emitido refletido no Reports');
+  await expect(200, 'POST', '/api/v1/certificates', { participantId: ana.id, targetId: free.id }, organizer.token);
+  assert.equal((await dashboard()).overview.certificates, 1);
+  await expect(204, 'DELETE', `/api/v1/certificates/${certificate.id}`, undefined, organizer.token);
+  await until(async () => (await dashboard()).overview.certificates === 0, 'remoção do certificado no Reports');
+  await expect(201, 'POST', '/api/v1/certificates', { participantId: ana.id, targetId: free.id }, organizer.token);
+  await until(async () => (await dashboard()).overview.certificates === 1, 'reemissão sem duplicar certificado removido');
   const isolated = await expect(200, 'GET', '/api/v1/reports/dashboard', undefined, other.token, {
     'x-org-id': organizer.orgId, 'x-user-roles': 'organizer',
   });
   assert.equal(isolated.overview.totalEvents, 0);
   assert.equal(isolated.overview.revenue, 0);
-  console.log('ok: Catalog + Registration + Checkin reais, totais separados, vagas, série UTC e isolamento');
+  assert.equal(isolated.overview.certificates, 0);
+  console.log('ok: Catalog + Registration + Checkin + Certificates reais, totais separados, emissão/remoção, série UTC e isolamento');
 
-  const paymentReady = (await http('GET', '/health/payment')).status === 200;
-  if (!paymentReady) {
-    console.log('skip: Payment não responde no gateway (/health/payment); receita não verificada');
-  } else {
-    // Começa no futuro: o participante só pode cancelar (e ser estornado) antes do início.
-    const paid = await event(25.50, 4, 0, 3600000);
-    const order = await register(bruno, paid.id);
-    assert.ok(order.checkoutUrl, 'Inscrição paga sem checkoutUrl');
-    await until(async () => {
-      const data = await dashboard();
-      return data.payments.pending === 1 && data.overview.reservedSeats === 1 && data.overview.capacity === 9;
-    }, 'reserva paga reduz disponibilidade sem gerar receita');
-    assert.equal((await dashboard()).overview.availableSeats, 6);
-    assert.equal(await pay(order, '4242 4242 4242 4242'), 'approved');
-    await until(async () => {
-      const data = await dashboard();
-      return data.overview.revenue === 25.50 && data.overview.confirmedRegistrations === 2;
-    }, 'pagamento real confirma inscrição e gera receita');
-    // Reentrega do pagamento real (mesmo eventId e outro eventId) não duplica receita.
-    const payment = paymentEvent('payment.confirmed', await charge(order, bruno, 'CONFIRMED'));
-    publish([payment, payment, { ...payment, eventId: randomUUID() }]);
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    assert.equal((await dashboard()).overview.approvedPayments, 1);
-    assert.equal((await dashboard()).overview.revenue, 25.50);
-    // Cancelar a inscrição paga faz o Payment estornar e publicar payment.refunded.
-    await expect(200, 'POST', `/api/v1/registrations/${order.id}/cancel`, undefined, bruno.token);
-    await until(async () => (await dashboard()).overview.refunds === 25.50, 'reembolso confirmado');
-    const net = await dashboard();
-    assert.equal(net.overview.revenue, 0);
-    assert.equal(net.overview.grossRevenue, 25.50);
-    assert.equal(net.payments.refunded, 1);
-    console.log('ok: Payment real (checkout e estorno), duplicatas e receita líquida de reembolsos');
-  }
+  // Começa no futuro: o participante só pode cancelar (e ser estornado) antes do início.
+  const paid = await event(25.50, 4, 0, 3600000);
+  const order = await register(bruno, paid.id);
+  assert.ok(order.checkoutUrl, 'Inscrição paga sem checkoutUrl');
+  await until(async () => {
+    const data = await dashboard();
+    return data.payments.pending === 1 && data.overview.reservedSeats === 1 && data.overview.capacity === 9;
+  }, 'reserva paga reduz disponibilidade sem gerar receita');
+  assert.equal((await dashboard()).overview.availableSeats, 6);
+  assert.equal(await pay(order, '4242 4242 4242 4242'), 'approved');
+  await until(async () => {
+    const data = await dashboard();
+    return data.overview.revenue === 25.50 && data.overview.confirmedRegistrations === 2;
+  }, 'pagamento real confirma inscrição e gera receita');
+  // Reentrega do pagamento real (mesmo eventId e outro eventId) não duplica receita.
+  const payment = paymentEvent('payment.confirmed', await charge(order, bruno, 'CONFIRMED'));
+  publish([payment, payment, { ...payment, eventId: randomUUID() }]);
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  assert.equal((await dashboard()).overview.approvedPayments, 1);
+  assert.equal((await dashboard()).overview.revenue, 25.50);
+  // Cancelar a inscrição paga faz o Payment estornar e publicar payment.refunded.
+  await expect(200, 'POST', `/api/v1/registrations/${order.id}/cancel`, undefined, bruno.token);
+  await until(async () => (await dashboard()).overview.refunds === 25.50, 'reembolso confirmado');
+  const net = await dashboard();
+  assert.equal(net.overview.revenue, 0);
+  assert.equal(net.overview.grossRevenue, 25.50);
+  assert.equal(net.payments.refunded, 1);
+  const declined = await register(bruno, paid.id);
+  assert.equal(await pay(declined, '1111 1111 1111 1111'), 'declined');
+  await until(async () => {
+    const data = await dashboard();
+    return data.payments.declined === 1 && data.payments.pending === 0;
+  }, 'pagamento recusado sem gerar receita');
+  assert.equal((await dashboard()).overview.revenue, 0);
+  assert.equal((await dashboard()).overview.approvedPayments, 1);
+  console.log('ok: Payment real (aprovação, recusa e estorno), duplicatas e receita líquida de reembolsos');
 
   execFileSync('kubectl', ['-n', namespace, 'rollout', 'restart', 'deployment/reports'], { stdio: 'pipe' });
   execFileSync('kubectl', ['-n', namespace, 'rollout', 'status', 'deployment/reports', '--timeout=180s'], { stdio: 'pipe' });
@@ -210,7 +248,8 @@ try {
     const result = await http('GET', '/api/v1/reports/dashboard', undefined, organizer.token);
     if ([502, 503, 504].includes(result.status)) return false;
     assert.equal(result.status, 200, JSON.stringify(result.data));
-    return result.data.overview.refunds === (paymentReady ? 25.50 : 0) && result.data.overview.checkins === 1;
+    return result.data.overview.refunds === 25.50 &&
+      result.data.overview.checkins === 1 && result.data.overview.certificates === 1;
   }, 'persistência após reiniciar Reports');
   console.log('PASS: Reports mantém projeções persistentes e atualiza o dashboard pelo broker');
 } finally {

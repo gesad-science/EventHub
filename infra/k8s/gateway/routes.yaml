@@ -269,7 +269,7 @@ spec:
         - name: health-live
       services:
         - name: fake-provider
-          port: 80
+          port: 8000
     - kind: Rule
       match: Path(`/health/certificates`)
       middlewares:
@@ -336,4 +336,4 @@ spec:
         - name: strip-identity-headers
       services:
         - name: fake-provider
-          port: 80
+          port: 8000

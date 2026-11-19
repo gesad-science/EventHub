@@ -1,6 +1,6 @@
 # POST /payments não tem rota no gateway e não exige token (sem autenticação entre serviços no
 # protótipo). A proteção é de rede: o Payment só aceita conexões do Traefik (leituras com JWT e
-# webhook com HMAC) e do Registration. Egress liberado (Postgres, RabbitMQ, provedor e DNS).
+# webhook com HMAC) e do Registration. Egress liberado (CouchDB, RabbitMQ, provedor e DNS).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -10,6 +10,8 @@ providers:
     enabled: true
     # Só lê IngressRoutes/Middlewares do namespace da aplicação.
     namespaces: [eventhub]
+    # Fake Provider roda no host e é exposto ao gateway por um Service ExternalName.
+    allowExternalNameServices: true
   kubernetesIngress:
     enabled: false
 

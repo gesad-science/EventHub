@@ -46,12 +46,28 @@ Quando um checkout é aprovado ou recusado, o provedor faz `POST` em `WEBHOOK_UR
 - **Assinatura:** o header `Provider-Signature: t=<unix>,v1=<hex>` é o HMAC-SHA256 de `<t>.<corpo>` com `PROVIDER_WEBHOOK_SECRET`.
 - **Retentativas:** até 8 tentativas, com backoff exponencial (1 s, 2 s, 4 s... até 30 s), sempre com o mesmo `id`.
 
-## Rede
-
-A NetworkPolicy `fake-provider` libera a entrada só para o Payment e o Traefik, e a saída só para o Traefik e o DNS. Por isso o webhook entra pelo gateway, como viria de fora.
-
 ## Desenvolvimento
 
 ```bash
 uv sync && uv run pytest
 ```
+
+## Executar com o minikube
+
+O Fake Provider é executado no host, fora do cluster. O Kubernetes publica um
+Service `ExternalName` que aponta para `host.minikube.internal`; Payment chama
+a API nesse endereço e Traefik encaminha o checkout hospedado para o mesmo
+processo. O webhook do provedor volta ao Payment pelo NodePort do Traefik.
+
+Depois de `make up`, mantenha o processo ativo em um terminal:
+
+```bash
+make fake-provider
+```
+
+O script carrega as chaves locais de `infra/k8s/secrets/payment-provider.env`,
+vincula o servidor ao endereço do host acessível pelos pods e configura `PUBLIC_URL`
+e `WEBHOOK_URL` para o gateway do minikube. Para simular resultados ou latência,
+inicie-o com `PROVIDER_MODE=decline make fake-provider` ou
+`PROVIDER_LATENCY_MS=3000 make fake-provider`. O modo padrão `card` aprova
+`4242 4242 4242 4242` e recusa `1111 1111 1111 1111`.
