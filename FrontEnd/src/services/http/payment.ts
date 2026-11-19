@@ -17,13 +17,14 @@ const paymentSchema = z.object({
 
 export const paymentService: PaymentService = {
   async listAll() {
-    const result = []
-    let offset = 0
-    while (true) {
-      const page = z.array(paymentSchema).parse(await request(`/payments?limit=100&offset=${offset}`))
-      result.push(...page)
-      if (page.length < 100) return result
-      offset += page.length
+    const pageSize = 100
+    const payments: Payment[] = []
+    for (let offset = 0; ; offset += pageSize) {
+      const page = z.array(paymentSchema).parse(
+        await request(`/payments?limit=${pageSize}&offset=${offset}`),
+      )
+      payments.push(...page)
+      if (page.length < pageSize) return payments
     }
   },
 }

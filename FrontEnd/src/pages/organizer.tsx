@@ -947,7 +947,7 @@ export function PaymentsPage() {
       <PageHeader
         eyebrow="Financeiro"
         title="Pagamentos"
-        description="Cobranças do Payment para eventos e atividades da sua organização. Atualização a cada 5 segundos."
+        description="Cobranças recebidas nas inscrições de eventos e atividades da sua organização."
       />
       {query.isLoading ? (
         <LoadingState />
@@ -968,7 +968,7 @@ export function PaymentsPage() {
               </tr>
             </thead>
             <tbody>
-              {query.data?.map((payment) => (
+              {query.data?.length ? query.data.map((payment) => (
                 <tr key={payment.id} className="border-t border-[#edf0f4]">
                   <td className="px-6 py-4 font-mono text-xs">{payment.id}</td>
                   <td>{payment.registrationId}</td>
@@ -980,7 +980,13 @@ export function PaymentsPage() {
                   </td>
                   <td>{date(payment.createdAt)}</td>
                 </tr>
-              ))}
+              )) : (
+                <tr className="border-t border-[#edf0f4]">
+                  <td colSpan={5} className="px-6 py-10 text-center text-[#748096]">
+                    Nenhum pagamento recebido para esta organização.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </Card>

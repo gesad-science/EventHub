@@ -1,7 +1,7 @@
 export type Role = "participant" | "organizer"
 export type EventStatus = "draft" | "published" | "cancelled"
 export type RegistrationStatus = "confirmed" | "pending_payment" | "pending_catalog" | "waitlisted" | "cancelled" | "expired" | "declined"
-export type PaymentStatus = "approved" | "pending" | "declined" | "expired" | "cancelled" | "refund_pending" | "refunded"
+export type PaymentStatus = "pending" | "confirmed" | "declined" | "expired" | "cancelled" | "refund_pending" | "refunded"
 
 export interface User {
   id: string
